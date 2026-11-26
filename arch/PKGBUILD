@@ -1,0 +1,26 @@
+# Maintainer: The Duckling Group <https://github.com/The-duckling-Group/Calculing>
+pkgname=calculing
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="Full-featured Graphing, 3D Solids, Vectors, Geometry & CAS Calculator Suite for DucklingOS"
+arch=('x86_64')
+url="https://github.com/The-duckling-Group/Calculing"
+license=('MIT' 'Apache-2.0')
+depends=('gcc-libs' 'glibc' 'libglvnd' 'libxkbcommon')
+makedepends=('cargo' 'rust')
+source=()
+sha256sums=()
+
+build() {
+    cd "$startdir/.."
+    export CARGO_TARGET_DIR=target
+    cargo build --release --locked -p calculing-app
+}
+
+package() {
+    cd "$startdir/.."
+    install -Dm755 "target/release/calculing" "$pkgdir/usr/bin/calculing"
+    install -Dm644 "assets/calculing.desktop" "$pkgdir/usr/share/applications/calculing.desktop"
+    install -Dm644 "assets/calculing.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/calculing.png"
+    install -Dm644 "assets/calculing-64.png" "$pkgdir/usr/share/icons/hicolor/64x64/apps/calculing.png"
+}

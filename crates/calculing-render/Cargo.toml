@@ -1,0 +1,13 @@
+[package]
+name = "calculing-render"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+
+[dependencies]
+calculing-core = { path = "../calculing-core" }
+egui.workspace = true
+serde.workspace = true

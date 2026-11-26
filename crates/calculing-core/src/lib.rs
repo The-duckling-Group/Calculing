@@ -1,0 +1,94 @@
+pub mod ast;
+pub mod cas;
+pub mod eval;
+pub mod geometry2d;
+pub mod linalg;
+pub mod solids3d;
+pub mod stats;
+
+#[cfg(test)]
+mod tests {
+    use super::ast::*;
+    use super::cas::*;
+    use super::eval::*;
+    use super::linalg::*;
+    use super::solids3d::*;
+    use super::stats::*;
+
+    #[test]
+    fn test_implicit_multiplication_and_unicode() {
+        let mut env = EvalEnv::default();
+        env.set_var("x", 3.0);
+        let e1 = parse_expr("2x + 3(x + 1)").unwrap();
+        assert!((env.eval_real(&e1).unwrap() - 18.0).abs() < 1e-12);
+
+        let e2 = parse_expr("(x + 1)(x - 1) + √9 + |3 - 10|").unwrap();
+        // (4)*(2) + 3 + 7 = 18
+        assert!((env.eval_real(&e2).unwrap() - 18.0).abs() < 1e-12);
+
+        let e3 = parse_expr("sin(30°) + cos(60°)").unwrap();
+        assert!((env.eval_real(&e3).unwrap() - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_symbolic_derivative_and_integration() {
+        let mut env = EvalEnv::default();
+        let expr = parse_expr("x^3 + sin(2x)").unwrap();
+        let deriv = differentiate_nth(&expr, "x", 1);
+        env.set_var("x", 1.5);
+        let num_d = env.eval_real(&deriv).unwrap();
+        let expected = 3.0 * 1.5_f64.powi(2) + 2.0 * (3.0_f64).cos();
+        assert!((num_d - expected).abs() < 1e-10);
+
+        let poly = parse_expr("3x^2").unwrap();
+        let area = integrate_simpson(&poly, "x", 0.0, 2.0, &env).unwrap();
+        assert!((area - 8.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_equation_solver_and_complex() {
+        let mut env = EvalEnv::default();
+        let out = env.execute_interactive("solve(x^3 - 6x^2 + 11x - 6 = 0, x)").unwrap();
+        assert!(out.primary.contains("1"));
+        assert!(out.primary.contains("2"));
+        assert!(out.primary.contains("3"));
+
+        let c_out = env.execute_interactive("sqrt(-16) + 3").unwrap();
+        assert_eq!(c_out.primary, "3 + 4i");
+    }
+
+    #[test]
+    fn test_vectors_and_matrices() {
+        let u = Vec3::new(1.0, 0.0, 0.0);
+        let v = Vec3::new(0.0, 1.0, 0.0);
+        assert_eq!(u.cross(v), Vec3::new(0.0, 0.0, 1.0));
+        assert!((u.angle_deg(v).unwrap() - 90.0).abs() < 1e-10);
+
+        let mut m = Matrix::zeros(2, 2);
+        m.data = vec![4.0, 7.0, 2.0, 6.0];
+        assert!((m.det().unwrap() - 10.0).abs() < 1e-10);
+        let inv = m.inverse().unwrap();
+        let prod = m.mul(&inv).unwrap();
+        assert!((prod.get(0, 0) - 1.0).abs() < 1e-10);
+        assert!((prod.get(1, 1) - 1.0).abs() < 1e-10);
+        assert!(prod.get(0, 1).abs() < 1e-10);
+    }
+
+    #[test]
+    fn test_solids_and_regression() {
+        for kind in SolidKind::ALL {
+            let mut p = SolidParams::default();
+            p.reset_defaults_for_kind(kind);
+            let m = p.compute_metrics();
+            assert!(m.volume > 0.0);
+            assert!(m.surface_area > 0.0);
+            let mesh = p.generate_mesh();
+            assert!(!mesh.vertices.is_empty());
+            assert!(!mesh.triangles.is_empty());
+        }
+
+        let pts = vec![(1.0, 3.0), (2.0, 5.0), (3.0, 7.0), (4.0, 9.0)];
+        let reg = fit_regression(&pts, RegressionKind::Linear).unwrap();
+        assert!((reg.r_squared - 1.0).abs() < 1e-12);
+    }
+}

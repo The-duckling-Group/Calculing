@@ -1,0 +1,21 @@
+[package]
+name = "calculing-app"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+description.workspace = true
+
+[[bin]]
+name = "calculing"
+path = "src/main.rs"
+
+[dependencies]
+calculing-core = { path = "../calculing-core" }
+calculing-render = { path = "../calculing-render" }
+eframe.workspace = true
+egui.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+image.workspace = true
