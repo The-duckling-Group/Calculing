@@ -63,6 +63,11 @@ pub enum Expr {
         left: Box<Expr>,
         right: Box<Expr>,
     },
+    Compare {
+        op: CompOp,
+        left: Box<Expr>,
+        right: Box<Expr>,
+    },
     Call {
         name: String,
         args: Vec<Expr>,
@@ -193,23 +198,49 @@ pub fn is_builtin_function(name: &str) -> bool {
             | "im"
             | "arg"
             | "conj"
+            | "if"
+            | "wenn"
             | "diff"
             | "ableitung"
+            | "derivative"
             | "integrate"
             | "integral"
             | "int"
+            | "stammfunktion"
             | "solve"
             | "loese"
+            | "nullstelle"
+            | "root_fn"
+            | "roots"
+            | "extremum"
+            | "wendepunkt"
+            | "inflectionpoint"
+            | "tangente"
+            | "tangent"
             | "taylor"
+            | "taylorpolynom"
             | "limit"
             | "lim"
+            | "grenzwert"
             | "sum"
+            | "summe"
             | "prod"
+            | "produkt"
             | "factor"
             | "frac"
             | "erf"
             | "normpdf"
             | "normcdf"
+            | "binompdf"
+            | "binomcdf"
+            | "kreis"
+            | "circle"
+            | "abstand"
+            | "distance"
+            | "mittelpunkt"
+            | "midpoint"
+            | "schnittpunkt"
+            | "intersect"
     )
 }
 
@@ -292,20 +323,31 @@ fn tokenize(input: &str) -> Result<Vec<Token>, String> {
                 chars.next();
                 raw.push(Token::Cbrt);
             }
-            '²' => {
-                chars.next();
+            '⁰' | '¹' | '²' | '³' | '⁴' | '⁵' | '⁶' | '⁷' | '⁸' | '⁹' => {
+                let mut exp_val = 0.0;
+                while let Some(&sc) = chars.peek() {
+                    let digit = match sc {
+                        '⁰' => Some(0.0),
+                        '¹' => Some(1.0),
+                        '²' => Some(2.0),
+                        '³' => Some(3.0),
+                        '⁴' => Some(4.0),
+                        '⁵' => Some(5.0),
+                        '⁶' => Some(6.0),
+                        '⁷' => Some(7.0),
+                        '⁸' => Some(8.0),
+                        '⁹' => Some(9.0),
+                        _ => None,
+                    };
+                    if let Some(d) = digit {
+                        exp_val = exp_val * 10.0 + d;
+                        chars.next();
+                    } else {
+                        break;
+                    }
+                }
                 raw.push(Token::Caret);
-                raw.push(Token::Number(2.0));
-            }
-            '³' => {
-                chars.next();
-                raw.push(Token::Caret);
-                raw.push(Token::Number(3.0));
-            }
-            '⁴' => {
-                chars.next();
-                raw.push(Token::Caret);
-                raw.push(Token::Number(4.0));
+                raw.push(Token::Number(exp_val));
             }
             '=' => {
                 chars.next();
@@ -438,7 +480,6 @@ fn tokenize(input: &str) -> Result<Vec<Token>, String> {
         }
     }
 
-    // Resolve Pipe `| ... |` pairs into explicit LParen/RParen with abs() or insert implicit multiplication
     let resolved = resolve_pipes(&raw);
     Ok(insert_implicit_multiplication(resolved))
 }
@@ -453,7 +494,6 @@ fn resolve_pipes(tokens: &[Token]) -> Vec<Token> {
 
     for (idx, tok) in tokens.iter().enumerate() {
         if *tok == Token::Pipe {
-            // Heuristic: a pipe is an OPENING |...| if at start or preceded by an operator / LParen / Comma / Comp
             let prev_is_value = if idx == 0 {
                 false
             } else {
@@ -498,25 +538,16 @@ fn insert_implicit_multiplication(tokens: Vec<Token>) -> Vec<Token> {
         let next = &tokens[i + 1];
 
         let should_mul = match (cur, next) {
-            // 2x, 2(x+1), 2√x
             (
                 Token::Number(_),
                 Token::Ident(_) | Token::LParen | Token::Sqrt | Token::Cbrt | Token::Number(_),
             ) => !matches!(next, Token::Number(_)),
-            // (x+1)(x-1), (x+1)2, (x+1)x, (x+1)√x
             (
                 Token::RParen | Token::RBracket | Token::Bang | Token::Degree,
                 Token::Number(_) | Token::Ident(_) | Token::LParen | Token::Sqrt | Token::Cbrt,
             ) => true,
-            // πx, π(x+1), x√2
-            (Token::Ident(_), Token::Sqrt | Token::Cbrt | Token::Number(_)) => {
-                // Note: Ident followed by Number like `x2` already tokenized as `Ident("x2")`,
-                // so `Ident` followed by `Number` only happens for `π 2` or `π2` -> `pi * 2`!
-                true
-            }
-            // πx -> Ident("pi") followed by Ident("x")
+            (Token::Ident(_), Token::Sqrt | Token::Cbrt | Token::Number(_)) => true,
             (Token::Ident(_), Token::Ident(_)) => true,
-            // x(x+1) vs sin(x) / f(x)
             (Token::Ident(name), Token::LParen) => is_non_callable_coord_or_const(name),
             _ => false,
         };
@@ -557,7 +588,6 @@ impl Parser {
             return Err("Leerer Ausdruck".into());
         }
 
-        // Check for top-level comparison (=, <, <=, >, >=) at paren depth 0
         let mut depth = 0i32;
         let mut comp_idx = None;
         for (i, tok) in self.tokens.iter().enumerate() {
@@ -579,7 +609,6 @@ impl Parser {
             let lhs_tokens = self.tokens[..idx].to_vec();
             let rhs_tokens = self.tokens[idx + 1..].to_vec();
 
-            // Check if LHS is a function definition `f(x)` or `g(x, y)` with `=`
             if op == CompOp::Eq {
                 if let Some((fname, params)) = try_parse_func_header(&lhs_tokens) {
                     if !is_non_callable_coord_or_const(&fname) && !is_builtin_function(&fname) {
@@ -651,7 +680,6 @@ impl Parser {
         Ok(node)
     }
 
-    // Standard math convention: `-x^2` means `-(x^2)`! So unary wraps power.
     fn parse_unary(&mut self) -> Result<Expr, String> {
         match self.peek() {
             Some(Token::Minus) => {
@@ -690,7 +718,6 @@ impl Parser {
         let base = self.parse_postfix()?;
         if matches!(self.peek(), Some(Token::Caret)) {
             self.next();
-            // Right-associative power, allowing unary minus in exponent: `2^-3`
             let exp = self.parse_unary()?;
             Ok(Expr::Binary {
                 op: BinaryOp::Pow,
@@ -715,7 +742,6 @@ impl Parser {
                 }
                 Some(Token::Degree) => {
                     self.next();
-                    // Convert degrees to radians: expr * (pi / 180)
                     node = Expr::Binary {
                         op: BinaryOp::Mul,
                         left: Box::new(node),
@@ -745,11 +771,11 @@ impl Parser {
             Some(Token::Number(v)) => Ok(Expr::Number(v)),
             Some(Token::Ident(name)) => {
                 if matches!(self.peek(), Some(Token::LParen)) {
-                    self.next(); // consume '('
+                    self.next();
                     let mut args = Vec::new();
                     if !matches!(self.peek(), Some(Token::RParen)) {
                         loop {
-                            args.push(self.parse_inner_arg()?);
+                            args.push(self.parse_inner_arg(&name)?);
                             if matches!(self.peek(), Some(Token::Comma)) {
                                 self.next();
                             } else {
@@ -768,7 +794,6 @@ impl Parser {
             Some(Token::LParen) => {
                 let first = self.parse_add_sub()?;
                 if matches!(self.peek(), Some(Token::Comma)) {
-                    // Tuple / Point / Parametric curve: `(x(t), y(t))` or `(1, 2, 3)`
                     let mut items = vec![first];
                     while matches!(self.peek(), Some(Token::Comma)) {
                         self.next();
@@ -807,20 +832,55 @@ impl Parser {
         }
     }
 
-    /// Parses an argument inside a function call, allowing `=` inside `solve(x^2 - 4 = 0, x)` as `lhs - rhs`!
-    fn parse_inner_arg(&mut self) -> Result<Expr, String> {
+    /// Parses an argument inside a function call, supporting both `solve(lhs = rhs, x)` and
+    /// GeoGebra piecewise conditions `Wenn(x < 0, -x, x^2)` / `Wenn(-2 <= x <= 3, x^2)`.
+    fn parse_inner_arg(&mut self, fn_name: &str) -> Result<Expr, String> {
         let lhs = self.parse_add_sub()?;
-        if let Some(Token::Comp(CompOp::Eq)) = self.peek() {
+        if let Some(Token::Comp(op)) = self.peek().cloned() {
             self.next();
-            let rhs = self.parse_add_sub()?;
-            Ok(Expr::Binary {
-                op: BinaryOp::Sub,
+            let mid = self.parse_add_sub()?;
+            let lname = fn_name.to_ascii_lowercase();
+            if matches!(lname.as_str(), "if" | "wenn") {
+                // Support chained interval condition `-2 <= x <= 3`!
+                if let Some(Token::Comp(op2)) = self.peek().cloned() {
+                    self.next();
+                    let rhs2 = self.parse_add_sub()?;
+                    let c1 = Expr::Compare {
+                        op,
+                        left: Box::new(lhs),
+                        right: Box::new(mid.clone()),
+                    };
+                    let c2 = Expr::Compare {
+                        op: op2,
+                        left: Box::new(mid),
+                        right: Box::new(rhs2),
+                    };
+                    return Ok(Expr::Binary {
+                        op: BinaryOp::Mul,
+                        left: Box::new(c1),
+                        right: Box::new(c2),
+                    });
+                }
+                return Ok(Expr::Compare {
+                    op,
+                    left: Box::new(lhs),
+                    right: Box::new(mid),
+                });
+            }
+            if op == CompOp::Eq {
+                return Ok(Expr::Binary {
+                    op: BinaryOp::Sub,
+                    left: Box::new(lhs),
+                    right: Box::new(mid),
+                });
+            }
+            return Ok(Expr::Compare {
+                op,
                 left: Box::new(lhs),
-                right: Box::new(rhs),
-            })
-        } else {
-            Ok(lhs)
+                right: Box::new(mid),
+            });
         }
+        Ok(lhs)
     }
 }
 
@@ -867,7 +927,6 @@ pub fn parse_expr(input: &str) -> Result<Expr, String> {
 }
 
 impl Expr {
-    /// Collects free variable names referenced in this expression (excluding constants).
     pub fn collect_free_vars(&self, out: &mut BTreeSet<String>) {
         match self {
             Expr::Number(_) => {}
@@ -877,18 +936,13 @@ impl Expr {
                 }
             }
             Expr::Unary { expr, .. } => expr.collect_free_vars(out),
-            Expr::Binary { left, right, .. } => {
+            Expr::Binary { left, right, .. } | Expr::Compare { left, right, .. } => {
                 left.collect_free_vars(out);
                 right.collect_free_vars(out);
             }
-            Expr::Call { args, .. } => {
+            Expr::Call { args, .. } | Expr::Tuple(args) => {
                 for a in args {
                     a.collect_free_vars(out);
-                }
-            }
-            Expr::Tuple(items) => {
-                for it in items {
-                    it.collect_free_vars(out);
                 }
             }
         }
@@ -896,6 +950,7 @@ impl Expr {
 
     pub fn precedence(&self) -> u8 {
         match self {
+            Expr::Compare { .. } => 0,
             Expr::Binary { op, .. } => match op {
                 BinaryOp::Add | BinaryOp::Sub => 1,
                 BinaryOp::Mul | BinaryOp::Div | BinaryOp::Rem => 2,
@@ -946,6 +1001,9 @@ impl fmt::Display for Expr {
                     }
                 }
             },
+            Expr::Compare { op, left, right } => {
+                write!(f, "{} {} {}", left, op.as_str(), right)
+            }
             Expr::Binary { op, left, right } => {
                 let my_prec = self.precedence();
                 let l_str = if left.precedence() < my_prec {
@@ -987,7 +1045,7 @@ impl fmt::Display for Expr {
 
 pub fn format_clean_f64(v: f64) -> String {
     if v.is_nan() {
-        return "NaN".into();
+        return "undefiniert".into();
     }
     if v.is_infinite() {
         return if v.is_sign_positive() {
@@ -999,7 +1057,7 @@ pub fn format_clean_f64(v: f64) -> String {
     if v.abs() < 1e-13 {
         return "0".into();
     }
-    if v.abs() >= 1e9 || (v.abs() < 1e-4 && v != 0.0) {
+    if v.abs() >= 1e10 || (v.abs() < 1e-4 && v != 0.0) {
         return format!("{:.6e}", v);
     }
     let rounded = (v * 1e10).round() / 1e10;

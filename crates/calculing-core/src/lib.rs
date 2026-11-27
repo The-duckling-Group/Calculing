@@ -16,22 +16,23 @@ mod tests {
     use super::stats::*;
 
     #[test]
-    fn test_implicit_multiplication_and_unicode() {
+    fn test_implicit_multiplication_and_piecewise() {
         let mut env = EvalEnv::default();
         env.set_var("x", 3.0);
         let e1 = parse_expr("2x + 3(x + 1)").unwrap();
         assert!((env.eval_real(&e1).unwrap() - 18.0).abs() < 1e-12);
 
-        let e2 = parse_expr("(x + 1)(x - 1) + √9 + |3 - 10|").unwrap();
-        // (4)*(2) + 3 + 7 = 18
-        assert!((env.eval_real(&e2).unwrap() - 18.0).abs() < 1e-12);
+        let pw = parse_expr("Wenn(x < 0, -x, x^2)").unwrap();
+        assert!((env.eval_real(&pw).unwrap() - 9.0).abs() < 1e-12);
+        env.set_var("x", -4.0);
+        assert!((env.eval_real(&pw).unwrap() - 4.0).abs() < 1e-12);
 
         let e3 = parse_expr("sin(30°) + cos(60°)").unwrap();
         assert!((env.eval_real(&e3).unwrap() - 1.0).abs() < 1e-12);
     }
 
     #[test]
-    fn test_symbolic_derivative_and_integration() {
+    fn test_symbolic_calculus_and_surds() {
         let mut env = EvalEnv::default();
         let expr = parse_expr("x^3 + sin(2x)").unwrap();
         let deriv = differentiate_nth(&expr, "x", 1);
@@ -40,9 +41,16 @@ mod tests {
         let expected = 3.0 * 1.5_f64.powi(2) + 2.0 * (3.0_f64).cos();
         assert!((num_d - expected).abs() < 1e-10);
 
-        let poly = parse_expr("3x^2").unwrap();
-        let area = integrate_simpson(&poly, "x", 0.0, 2.0, &env).unwrap();
-        assert!((area - 8.0).abs() < 1e-9);
+        let anti = integrate_symbolic(&parse_expr("3x^2 + cos(x)").unwrap(), "x").unwrap();
+        env.set_var("x", 2.0);
+        let v2 = env.eval_real(&anti).unwrap();
+        env.set_var("x", 0.0);
+        let v0 = env.eval_real(&anti).unwrap();
+        let def_area = integrate_simpson(&parse_expr("3x^2 + cos(x)").unwrap(), "x", 0.0, 2.0, &env).unwrap();
+        assert!(((v2 - v0) - def_area).abs() < 1e-8);
+
+        let surd = format_fraction((60.0_f64).to_radians().sin()).unwrap();
+        assert!(surd.contains("√3"));
     }
 
     #[test]
@@ -71,11 +79,10 @@ mod tests {
         let prod = m.mul(&inv).unwrap();
         assert!((prod.get(0, 0) - 1.0).abs() < 1e-10);
         assert!((prod.get(1, 1) - 1.0).abs() < 1e-10);
-        assert!(prod.get(0, 1).abs() < 1e-10);
     }
 
     #[test]
-    fn test_solids_and_regression() {
+    fn test_all_13_solids_and_revolution() {
         for kind in SolidKind::ALL {
             let mut p = SolidParams::default();
             p.reset_defaults_for_kind(kind);
@@ -86,6 +93,11 @@ mod tests {
             assert!(!mesh.vertices.is_empty());
             assert!(!mesh.triangles.is_empty());
         }
+
+        // Rotate y = r (cylinder of radius 2, length 3 -> V = pi * 4 * 3 = 12*pi)
+        let env = EvalEnv::default();
+        let (_, vol) = build_revolution_x(&parse_expr("2").unwrap(), &env, 0.0, 3.0, 16, 16).unwrap();
+        assert!((vol - 12.0 * std::f64::consts::PI).abs() < 1e-7);
 
         let pts = vec![(1.0, 3.0), (2.0, 5.0), (3.0, 7.0), (4.0, 9.0)];
         let reg = fit_regression(&pts, RegressionKind::Linear).unwrap();

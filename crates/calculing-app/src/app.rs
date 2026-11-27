@@ -1,74 +1,89 @@
+use crate::icons::{paint_nav_icon, studio_tab_button, NavIcon};
 use crate::keypad::{render_math_keypad, KeypadAction, KeypadTab};
-use crate::theme::{apply_duckling_theme, ACCENT_GOLD, ACCENT_TEAL};
+use crate::theme::{
+    accent_primary, apply_duckling_theme, border_hairline, install_embedded_fonts, text_muted,
+    text_primary,
+};
 use crate::views::{
-    cas_sci::CasSciState, geo2d::Geo2DViewState, graph2d::Graph2DState, matrix::MatrixState,
+    calculator::NormalCalculatorState, cas_sci::CasSciState, graph2d::Graph2DState,
     space3d::Space3DState, stats::StatsToolsState, vectors::VectorLabState,
 };
 use calculing_core::eval::EvalEnv;
-use egui::{Button, Color32, CornerRadius, Frame, Key, Margin, Panel, RichText, Stroke, Ui};
+use egui::{
+    Align, Color32, ColorImage, CornerRadius, Frame, Key, Layout, Margin, Panel, Pos2, Rect,
+    RichText, Sense, Stroke, TextureHandle, TextureOptions, Ui, Vec2,
+};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
+const STORAGE_KEY: &str = "duckling_calc_v2_state";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SuiteMode {
+    Calculator,
     Graph2D,
     Space3D,
-    Vectors,
-    CasSci,
-    Matrix,
-    Geo2D,
+    Cas,
+    VectorsMatrix,
     StatsTools,
 }
 
 impl SuiteMode {
-    pub const ALL: [SuiteMode; 7] = [
+    pub const ALL: [SuiteMode; 6] = [
+        Self::Calculator,
         Self::Graph2D,
         Self::Space3D,
-        Self::Vectors,
-        Self::CasSci,
-        Self::Matrix,
-        Self::Geo2D,
+        Self::Cas,
+        Self::VectorsMatrix,
         Self::StatsTools,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::Graph2D => "f(x) Grafik 2D",
-            Self::Space3D => "3D & Körper",
-            Self::Vectors => "Vektoren",
-            Self::CasSci => "∫ CAS & Rechner",
-            Self::Matrix => "Matrizen",
-            Self::Geo2D => "Geometrie 2D",
-            Self::StatsTools => "∑ Statistik & Tools",
+            Self::Calculator => "Rechner",
+            Self::Graph2D => "Grafik 2D",
+            Self::Space3D => "3D-Rechner",
+            Self::Cas => "CAS",
+            Self::VectorsMatrix => "Vektoren & Matrizen",
+            Self::StatsTools => "Statistik & Einheiten",
+        }
+    }
+
+    pub fn icon(self) -> NavIcon {
+        match self {
+            Self::Calculator => NavIcon::Calculator,
+            Self::Graph2D => NavIcon::Graph2D,
+            Self::Space3D => NavIcon::Space3D,
+            Self::Cas => NavIcon::Cas,
+            Self::VectorsMatrix => NavIcon::VectorsMatrix,
+            Self::StatsTools => NavIcon::Stats,
         }
     }
 
     pub fn from_cli(arg: &str) -> Option<Self> {
         match arg.to_ascii_lowercase().as_str() {
-            "2d" | "graph" | "grafik" => Some(Self::Graph2D),
+            "calc" | "rechner" | "normal" | "sci" => Some(Self::Calculator),
+            "2d" | "graph" | "grafik" | "geo" => Some(Self::Graph2D),
             "3d" | "solids" | "koerper" => Some(Self::Space3D),
-            "vec" | "vectors" | "vektoren" => Some(Self::Vectors),
-            "cas" | "sci" | "calc" => Some(Self::CasSci),
-            "mat" | "matrix" | "matrizen" => Some(Self::Matrix),
-            "geo" | "geo2d" | "geometry" => Some(Self::Geo2D),
-            "stats" | "tools" | "statistik" => Some(Self::StatsTools),
+            "cas" => Some(Self::Cas),
+            "vec" | "vectors" | "vektoren" | "mat" | "matrix" => Some(Self::VectorsMatrix),
+            "stats" | "tools" | "statistik" | "prob" => Some(Self::StatsTools),
             _ => None,
         }
     }
 }
 
 #[derive(Serialize, Deserialize)]
-pub struct CalculingApp {
+pub struct DucklingCalcApp {
     pub mode: SuiteMode,
     pub dark_mode: bool,
     pub show_keypad: bool,
     pub env: EvalEnv,
+    pub calculator: NormalCalculatorState,
     pub graph2d: Graph2DState,
     pub space3d: Space3DState,
+    pub cas: CasSciState,
     pub vectors: VectorLabState,
-    pub cas_sci: CasSciState,
-    pub matrix: MatrixState,
-    pub geo2d: Geo2DViewState,
     pub stats: StatsToolsState,
 
     #[serde(skip)]
@@ -76,46 +91,57 @@ pub struct CalculingApp {
     #[serde(skip)]
     pub status_toast: Option<(String, f64)>,
     #[serde(skip)]
-    theme_initialized: bool,
+    pub logo_tex: Option<TextureHandle>,
+    #[serde(skip)]
+    initialized: bool,
 }
 
-impl Default for CalculingApp {
+impl Default for DucklingCalcApp {
     fn default() -> Self {
-        let mut env = EvalEnv::default();
-        let mut cas_sci = CasSciState::default();
-        cas_sci.seed_welcome_examples(&mut env);
-
         Self {
-            mode: SuiteMode::Graph2D,
+            mode: SuiteMode::Calculator,
             dark_mode: true,
             show_keypad: false,
-            env,
+            env: EvalEnv::default(),
+            calculator: NormalCalculatorState::default(),
             graph2d: Graph2DState::default(),
             space3d: Space3DState::default(),
+            cas: CasSciState::default(),
             vectors: VectorLabState::default(),
-            cas_sci,
-            matrix: MatrixState::default(),
-            geo2d: Geo2DViewState::default(),
             stats: StatsToolsState::default(),
-            keypad_tab: KeypadTab::Main,
+            keypad_tab: KeypadTab::NumAlgebra,
             status_toast: None,
-            theme_initialized: false,
+            logo_tex: None,
+            initialized: false,
         }
     }
 }
 
-impl CalculingApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, initial_mode: Option<SuiteMode>) -> Self {
-        let mut app: Self = if let Some(storage) = cc.storage {
-            eframe::get_value(storage, eframe::APP_KEY).unwrap_or_default()
+impl DucklingCalcApp {
+    pub fn new(
+        cc: &eframe::CreationContext<'_>,
+        initial_mode: Option<SuiteMode>,
+        fresh_session: bool,
+    ) -> Self {
+        install_embedded_fonts(&cc.egui_ctx);
+
+        let mut app: Self = if !fresh_session {
+            if let Some(storage) = cc.storage {
+                eframe::get_value(storage, STORAGE_KEY).unwrap_or_default()
+            } else {
+                Self::default()
+            }
         } else {
             Self::default()
         };
+
         if let Some(m) = initial_mode {
             app.mode = m;
         }
+
         apply_duckling_theme(&cc.egui_ctx, app.dark_mode);
-        app.theme_initialized = true;
+        app.logo_tex = load_logo_texture(&cc.egui_ctx);
+        app.initialized = true;
         app
     }
 
@@ -124,8 +150,21 @@ impl CalculingApp {
             .or_else(|| std::env::var_os("USERPROFILE"))
             .map(PathBuf::from)
             .unwrap_or_else(|| PathBuf::from("."));
-        base.push("workspace.calculing.json");
+        base.push("duckling-calc-workspace.json");
         base
+    }
+
+    fn reset_workspace(&mut self, ctx: &egui::Context, now: f64) {
+        let keep_dark = self.dark_mode;
+        let keep_mode = self.mode;
+        let keep_tex = self.logo_tex.take();
+        *self = Self::default();
+        self.dark_mode = keep_dark;
+        self.mode = keep_mode;
+        self.logo_tex = keep_tex;
+        self.initialized = true;
+        apply_duckling_theme(ctx, self.dark_mode);
+        self.status_toast = Some(("Arbeitsbereich zurückgesetzt".into(), now + 3.0));
     }
 
     fn save_workspace_json(&mut self, now: f64) {
@@ -133,10 +172,8 @@ impl CalculingApp {
         match serde_json::to_string_pretty(self) {
             Ok(json) => match std::fs::write(&path, json) {
                 Ok(_) => {
-                    self.status_toast = Some((
-                        format!("Gespeichert: {}", path.display()),
-                        now + 4.0,
-                    ));
+                    self.status_toast =
+                        Some((format!("Gespeichert: {}", path.display()), now + 3.5));
                 }
                 Err(e) => {
                     self.status_toast = Some((format!("Speicherfehler: {}", e), now + 4.0));
@@ -151,15 +188,14 @@ impl CalculingApp {
     fn load_workspace_json(&mut self, ctx: &egui::Context, now: f64) {
         let path = Self::workspace_file_path();
         match std::fs::read_to_string(&path) {
-            Ok(raw) => match serde_json::from_str::<CalculingApp>(&raw) {
+            Ok(raw) => match serde_json::from_str::<DucklingCalcApp>(&raw) {
                 Ok(loaded) => {
+                    let keep_tex = self.logo_tex.take();
                     *self = loaded;
+                    self.logo_tex = keep_tex;
+                    self.initialized = true;
                     apply_duckling_theme(ctx, self.dark_mode);
-                    self.theme_initialized = true;
-                    self.status_toast = Some((
-                        format!("Geladen: {}", path.display()),
-                        now + 4.0,
-                    ));
+                    self.status_toast = Some((format!("Geladen: {}", path.display()), now + 3.5));
                 }
                 Err(e) => {
                     self.status_toast = Some((format!("Ungültige Datei: {}", e), now + 4.0));
@@ -178,18 +214,16 @@ impl CalculingApp {
         ctx.input(|i| {
             if i.modifiers.ctrl || i.modifiers.command {
                 if i.key_pressed(Key::Num1) {
-                    self.mode = SuiteMode::Graph2D;
+                    self.mode = SuiteMode::Calculator;
                 } else if i.key_pressed(Key::Num2) {
-                    self.mode = SuiteMode::Space3D;
+                    self.mode = SuiteMode::Graph2D;
                 } else if i.key_pressed(Key::Num3) {
-                    self.mode = SuiteMode::Vectors;
+                    self.mode = SuiteMode::Space3D;
                 } else if i.key_pressed(Key::Num4) {
-                    self.mode = SuiteMode::CasSci;
+                    self.mode = SuiteMode::Cas;
                 } else if i.key_pressed(Key::Num5) {
-                    self.mode = SuiteMode::Matrix;
+                    self.mode = SuiteMode::VectorsMatrix;
                 } else if i.key_pressed(Key::Num6) {
-                    self.mode = SuiteMode::Geo2D;
-                } else if i.key_pressed(Key::Num7) {
                     self.mode = SuiteMode::StatsTools;
                 } else if i.key_pressed(Key::K) {
                     self.show_keypad = !self.show_keypad;
@@ -199,133 +233,155 @@ impl CalculingApp {
     }
 }
 
-impl eframe::App for CalculingApp {
+impl eframe::App for DucklingCalcApp {
     fn save(&mut self, storage: &mut dyn eframe::Storage) {
-        eframe::set_value(storage, eframe::APP_KEY, self);
+        eframe::set_value(storage, STORAGE_KEY, self);
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        if !self.theme_initialized {
+        if !self.initialized {
+            install_embedded_fonts(&ctx);
             apply_duckling_theme(&ctx, self.dark_mode);
-            self.theme_initialized = true;
+            self.logo_tex = load_logo_texture(&ctx);
+            self.initialized = true;
         }
 
         self.handle_shortcuts(&ctx);
         let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.1);
         let now = ctx.input(|i| i.time);
 
-        // Top GeoGebra/Desmos Suite Navigation Header
         let header_bg = if self.dark_mode {
-            Color32::from_rgb(15, 19, 27)
+            Color32::from_rgb(19, 22, 29)
         } else {
             Color32::from_rgb(255, 255, 255)
         };
-        let header_border = if self.dark_mode {
-            Color32::from_rgb(38, 46, 62)
-        } else {
-            Color32::from_rgb(214, 220, 232)
-        };
+        let border = border_hairline(self.dark_mode);
 
-        Panel::top("calculing_top_bar")
+        // TOP STUDIO NAVIGATION HEADER
+        Panel::top("duckling_calc_header")
             .frame(
                 Frame::NONE
                     .fill(header_bg)
-                    .stroke(Stroke::new(1.0, header_border))
-                    .inner_margin(Margin::symmetric(12, 8)),
+                    .stroke(Stroke::new(1.0, border))
+                    .inner_margin(Margin::symmetric(14, 6)),
             )
             .show(ui, |ui| {
-                ui.horizontal_wrapped(|ui| {
-                    // Brand Pill
+                ui.horizontal(|ui| {
+                    // App Icon + Brand Title
+                    if let Some(tex) = &self.logo_tex {
+                        ui.add(
+                            egui::Image::new(tex)
+                                .fit_to_exact_size(Vec2::splat(22.0))
+                                .corner_radius(CornerRadius::same(5)),
+                        );
+                    }
                     ui.label(
-                        RichText::new("Calculing")
+                        RichText::new("Duckling Calc")
                             .strong()
-                            .size(17.5)
-                            .color(if self.dark_mode {
-                                ACCENT_GOLD
-                            } else {
-                                Color32::from_rgb(15, 118, 110)
-                            }),
+                            .size(15.5)
+                            .color(text_primary(self.dark_mode)),
                     );
-                    ui.small("Suite");
-                    ui.separator();
 
-                    // 7 Calculator Suite Mode Tabs
+                    ui.add_space(6.0);
+                    ui.separator();
+                    ui.add_space(4.0);
+
+                    // 6 Studio Mode Tabs with Vector Icons
                     for m in SuiteMode::ALL {
-                        let active = self.mode == m;
-                        let btn = if active {
-                            Button::new(
-                                RichText::new(m.label())
-                                    .strong()
-                                    .size(13.2)
-                                    .color(if self.dark_mode {
-                                        Color32::from_rgb(12, 15, 20)
-                                    } else {
-                                        Color32::WHITE
-                                    }),
-                            )
-                            .fill(if self.dark_mode { ACCENT_GOLD } else { ACCENT_TEAL })
-                            .corner_radius(CornerRadius::same(7))
-                        } else {
-                            Button::new(RichText::new(m.label()).size(13.0))
-                                .corner_radius(CornerRadius::same(7))
-                        };
-                        if ui.add(btn).clicked() {
+                        if studio_tab_button(ui, m.icon(), m.label(), self.mode == m, self.dark_mode)
+                            .clicked()
+                        {
                             self.mode = m;
                         }
                     }
 
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let theme_lbl = if self.dark_mode {
-                            "Hell"
-                        } else {
-                            "Obsidian"
-                        };
+                    // Right-Side Utility Controls
+                    ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                        let theme_lbl = if self.dark_mode { "Hell" } else { "Dunkel" };
                         if ui
                             .small_button(theme_lbl)
-                            .on_hover_text("Zwischen DucklingOS Obsidian Dark und Paper Light wechseln")
+                            .on_hover_text("Farbschema umschalten (Obsidian Dark / Studio Light)")
                             .clicked()
                         {
                             self.dark_mode = !self.dark_mode;
                             apply_duckling_theme(&ctx, self.dark_mode);
                         }
 
-                        if ui
-                            .small_button("Laden")
-                            .on_hover_text("Workspace laden (~/workspace.calculing.json)")
-                            .clicked()
-                        {
-                            self.load_workspace_json(&ctx, now);
-                        }
-                        if ui
-                            .small_button("Speichern")
-                            .on_hover_text("Workspace speichern (~/workspace.calculing.json)")
-                            .clicked()
-                        {
-                            self.save_workspace_json(now);
-                        }
+                        ui.menu_button("Datei", |ui| {
+                            ui.set_min_width(175.0);
+                            if ui.button("Neuer leerer Arbeitsbereich").clicked() {
+                                self.reset_workspace(&ctx, now);
+                                ui.close();
+                            }
+                            ui.separator();
+                            if ui.button("Arbeitsbereich speichern").clicked() {
+                                self.save_workspace_json(now);
+                                ui.close();
+                            }
+                            if ui.button("Arbeitsbereich laden").clicked() {
+                                self.load_workspace_json(&ctx, now);
+                                ui.close();
+                            }
+                        });
 
-                        ui.toggle_value(&mut self.show_keypad, "Tastatur")
-                            .on_hover_text("Virtuelle Mathe-Tastatur ein-/ausblenden (Strg+K)");
+                        if self.mode != SuiteMode::Calculator {
+                            let (kb_rect, kb_resp) =
+                                ui.allocate_exact_size(Vec2::new(88.0, 26.0), Sense::click());
+                            let kb_col = if self.show_keypad {
+                                accent_primary(self.dark_mode)
+                            } else {
+                                text_muted(self.dark_mode)
+                            };
+                            if self.show_keypad || kb_resp.hovered() {
+                                ui.painter().rect_filled(
+                                    kb_rect,
+                                    CornerRadius::same(5),
+                                    Color32::from_rgba_unmultiplied(59, 130, 246, 28),
+                                );
+                            }
+                            let ic_r = Rect::from_center_size(
+                                Pos2::new(kb_rect.left() + 14.0, kb_rect.center().y),
+                                Vec2::splat(13.0),
+                            );
+                            paint_nav_icon(ui.painter(), ic_r, NavIcon::Keyboard, kb_col);
+                            ui.painter().text(
+                                Pos2::new(kb_rect.left() + 26.0, kb_rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                "Tastatur",
+                                egui::FontId::proportional(12.5),
+                                kb_col,
+                            );
+                            if kb_resp
+                                .on_hover_text("Mathematische Bildschirmtastatur (Strg+K)")
+                                .clicked()
+                            {
+                                self.show_keypad = !self.show_keypad;
+                            }
+                        }
 
                         if let Some((msg, until)) = &self.status_toast {
                             if now < *until {
-                                ui.colored_label(ACCENT_TEAL, RichText::new(msg).size(11.5));
+                                ui.label(
+                                    RichText::new(msg)
+                                        .size(11.5)
+                                        .color(accent_primary(self.dark_mode)),
+                                );
                             }
                         }
                     });
                 });
             });
 
-        // Collapsible Bottom Virtual Mathematical Keyboard
+        // COLLAPSIBLE BOTTOM VIRTUAL MATH KEYPAD (for 2D / 3D / CAS)
         let mut kp_action = KeypadAction::None;
-        if self.show_keypad {
-            Panel::bottom("calculing_math_keypad")
+        if self.show_keypad && self.mode != SuiteMode::Calculator {
+            Panel::bottom("duckling_calc_keypad")
                 .frame(
                     Frame::NONE
                         .fill(header_bg)
-                        .stroke(Stroke::new(1.0, header_border))
-                        .inner_margin(Margin::symmetric(14, 8)),
+                        .stroke(Stroke::new(1.0, border))
+                        .inner_margin(Margin::symmetric(16, 10)),
                 )
                 .show(ui, |ui| {
                     kp_action = render_math_keypad(ui, &mut self.keypad_tab, self.dark_mode);
@@ -336,36 +392,33 @@ impl eframe::App for CalculingApp {
             match self.mode {
                 SuiteMode::Graph2D => self.graph2d.apply_keypad(&kp_action),
                 SuiteMode::Space3D => self.space3d.apply_keypad(&kp_action),
-                SuiteMode::CasSci => self.cas_sci.apply_keypad(&kp_action, &mut self.env),
-                _ => {
-                    self.mode = SuiteMode::CasSci;
-                    self.cas_sci.apply_keypad(&kp_action, &mut self.env);
-                }
+                SuiteMode::Cas => self.cas.apply_keypad(&kp_action, &mut self.env),
+                _ => {}
             }
         }
 
-        // Active Calculator Suite Workspace View
+        // ACTIVE SUITE WORKSPACE
         match self.mode {
+            SuiteMode::Calculator => {
+                if let Some(expr) = self.calculator.ui(ui, &mut self.env, self.dark_mode) {
+                    self.graph2d.push_expression(expr);
+                    self.mode = SuiteMode::Graph2D;
+                }
+            }
             SuiteMode::Graph2D => {
                 self.graph2d.ui(ui, &self.env, self.dark_mode, dt);
             }
             SuiteMode::Space3D => {
                 self.space3d.ui(ui, &self.env, self.dark_mode, dt);
             }
-            SuiteMode::Vectors => {
-                self.vectors.ui(ui, self.dark_mode);
-            }
-            SuiteMode::CasSci => {
-                if let Some(expr_to_plot) = self.cas_sci.ui(ui, &mut self.env, self.dark_mode) {
+            SuiteMode::Cas => {
+                if let Some(expr_to_plot) = self.cas.ui(ui, &mut self.env, self.dark_mode) {
                     self.graph2d.push_expression(expr_to_plot);
                     self.mode = SuiteMode::Graph2D;
                 }
             }
-            SuiteMode::Matrix => {
-                self.matrix.ui(ui, self.dark_mode);
-            }
-            SuiteMode::Geo2D => {
-                self.geo2d.ui(ui, self.dark_mode);
+            SuiteMode::VectorsMatrix => {
+                self.vectors.ui(ui, self.dark_mode);
             }
             SuiteMode::StatsTools => {
                 if let Some(reg_expr) = self.stats.ui(ui, self.dark_mode) {
@@ -375,4 +428,12 @@ impl eframe::App for CalculingApp {
             }
         }
     }
+}
+
+fn load_logo_texture(ctx: &egui::Context) -> Option<TextureHandle> {
+    let png_bytes = include_bytes!("../../../assets/duckling-calc-64.png");
+    let img = image::load_from_memory(png_bytes).ok()?.into_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    let color_img = ColorImage::from_rgba_unmultiplied(size, img.as_raw());
+    Some(ctx.load_texture("duckling_calc_logo", color_img, TextureOptions::LINEAR))
 }

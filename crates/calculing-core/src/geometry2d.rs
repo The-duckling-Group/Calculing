@@ -34,10 +34,16 @@ pub struct GeoPoint {
 pub enum GeoShapeKind {
     Segment { a: usize, b: usize },
     Line { a: usize, b: usize },
+    Ray { a: usize, b: usize },
+    Vector2D { a: usize, b: usize },
     CircleThrough { center: usize, rim: usize },
+    CircleRadius { center: usize, radius: f64 },
     Circumcircle { a: usize, b: usize, c: usize },
     Triangle { a: usize, b: usize, c: usize },
     Perpendicular { line_a: usize, line_b: usize, through: usize },
+    Parallel { line_a: usize, line_b: usize, through: usize },
+    PerpBisector { a: usize, b: usize },
+    AngleBisector { a: usize, vertex: usize, c: usize },
     Angle { a: usize, vertex: usize, c: usize },
 }
 
@@ -58,13 +64,11 @@ pub struct GeoScene2D {
 
 impl Default for GeoScene2D {
     fn default() -> Self {
-        let mut s = Self {
+        Self {
             points: Vec::new(),
             shapes: Vec::new(),
             next_id: 1,
-        };
-        s.load_circumcircle_demo();
-        s
+        }
     }
 }
 
@@ -73,23 +77,6 @@ impl GeoScene2D {
         self.points.clear();
         self.shapes.clear();
         self.next_id = 1;
-    }
-
-    pub fn load_circumcircle_demo(&mut self) {
-        self.clear();
-        let a = self.add_point(Point2::new(-3.0, -1.8));
-        let b = self.add_point(Point2::new(3.4, -1.4));
-        let c = self.add_point(Point2::new(0.4, 3.0));
-        self.add_shape(GeoShapeKind::Triangle { a, b, c }, 0);
-        self.add_shape(GeoShapeKind::Circumcircle { a, b, c }, 1);
-        self.add_shape(
-            GeoShapeKind::Angle {
-                a: b,
-                vertex: a,
-                c,
-            },
-            2,
-        );
     }
 
     pub fn add_point(&mut self, pos: Point2) -> usize {
@@ -125,6 +112,29 @@ impl GeoScene2D {
         Some(self.add_point(pa.midpoint(pb)))
     }
 
+    /// Point reflection of `p_id` across `center_id`: `P' = 2*C - P`
+    pub fn add_point_reflection(&mut self, p_id: usize, center_id: usize) -> Option<usize> {
+        let p = self.get_point(p_id)?.pos;
+        let c = self.get_point(center_id)?.pos;
+        Some(self.add_point(Point2::new(2.0 * c.x - p.x, 2.0 * c.y - p.y)))
+    }
+
+    /// Line reflection of `p_id` across line `(la_id, lb_id)`
+    pub fn add_line_reflection(&mut self, la_id: usize, lb_id: usize, p_id: usize) -> Option<usize> {
+        let a = self.get_point(la_id)?.pos;
+        let b = self.get_point(lb_id)?.pos;
+        let p = self.get_point(p_id)?.pos;
+        let dx = b.x - a.x;
+        let dy = b.y - a.y;
+        let len_sq = dx * dx + dy * dy;
+        if len_sq < 1e-12 {
+            return None;
+        }
+        let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / len_sq;
+        let foot = Point2::new(a.x + t * dx, a.y + t * dy);
+        Some(self.add_point(Point2::new(2.0 * foot.x - p.x, 2.0 * foot.y - p.y)))
+    }
+
     pub fn add_shape(&mut self, kind: GeoShapeKind, color_idx: usize) -> usize {
         let id = self.next_id;
         self.next_id += 1;
@@ -143,9 +153,7 @@ impl GeoScene2D {
             GeoShapeKind::Segment { a, b } => {
                 if let (Some(pa), Some(pb)) = (self.get_point(*a), self.get_point(*b)) {
                     format!(
-                        "Strecke {}{}: |{}{}| = {}",
-                        pa.name,
-                        pb.name,
+                        "Strecke {}{}: {}",
                         pa.name,
                         pb.name,
                         format_clean_f64(pa.pos.dist(pb.pos))
@@ -154,16 +162,41 @@ impl GeoScene2D {
                     "Strecke".into()
                 }
             }
+            GeoShapeKind::Ray { a, b } => {
+                if let (Some(pa), Some(pb)) = (self.get_point(*a), self.get_point(*b)) {
+                    format!("Strahl [{} {} )", pa.name, pb.name)
+                } else {
+                    "Strahl".into()
+                }
+            }
+            GeoShapeKind::Vector2D { a, b } => {
+                if let (Some(pa), Some(pb)) = (self.get_point(*a), self.get_point(*b)) {
+                    format!(
+                        "Vektor {}{} = ({}, {})",
+                        pa.name,
+                        pb.name,
+                        format_clean_f64(pb.pos.x - pa.pos.x),
+                        format_clean_f64(pb.pos.y - pa.pos.y)
+                    )
+                } else {
+                    "Vektor".into()
+                }
+            }
             GeoShapeKind::Line { a, b } => {
                 if let (Some(pa), Some(pb)) = (self.get_point(*a), self.get_point(*b)) {
                     let dx = pb.pos.x - pa.pos.x;
                     let dy = pb.pos.y - pa.pos.y;
                     if dx.abs() < 1e-9 {
-                        format!("Gerade ({}{}): x = {}", pa.name, pb.name, format_clean_f64(pa.pos.x))
+                        format!(
+                            "Gerade ({}{}): x = {}",
+                            pa.name,
+                            pb.name,
+                            format_clean_f64(pa.pos.x)
+                        )
                     } else {
                         let m = dy / dx;
                         let n = pa.pos.y - m * pa.pos.x;
-                        let sign = if n >= 0.0 { "+" } else { "-" };
+                        let sign = if n >= 0.0 { "+" } else { "−" };
                         format!(
                             "Gerade ({}{}): y = {}x {} {}",
                             pa.name,
@@ -181,11 +214,24 @@ impl GeoScene2D {
                 if let (Some(pc), Some(pr)) = (self.get_point(*center), self.get_point(*rim)) {
                     let r = pc.pos.dist(pr.pos);
                     format!(
-                        "Kreis({}, r={}): A = {} , U = {}",
+                        "Kreis({}, r = {}): A = {} , U = {}",
                         pc.name,
                         format_clean_f64(r),
                         format_clean_f64(PI * r * r),
                         format_clean_f64(2.0 * PI * r)
+                    )
+                } else {
+                    "Kreis".into()
+                }
+            }
+            GeoShapeKind::CircleRadius { center, radius } => {
+                if let Some(pc) = self.get_point(*center) {
+                    format!(
+                        "Kreis({}, r = {}): A = {} , U = {}",
+                        pc.name,
+                        format_clean_f64(*radius),
+                        format_clean_f64(PI * radius * radius),
+                        format_clean_f64(2.0 * PI * radius)
                     )
                 } else {
                     "Kreis".into()
@@ -213,7 +259,7 @@ impl GeoScene2D {
                             .abs();
                     let perim = pa.pos.dist(pb.pos) + pb.pos.dist(pc.pos) + pc.pos.dist(pa.pos);
                     format!(
-                        "△{}{}{}: Fläche A = {} , Umfang U = {}",
+                        "△{}{}{}: A = {} , U = {}",
                         pa.name,
                         pb.name,
                         pc.name,
@@ -234,9 +280,42 @@ impl GeoScene2D {
                     self.get_point(*line_b),
                     self.get_point(*through),
                 ) {
-                    format!("Lot zu {}{} durch {}", pa.name, pb.name, pt.name)
+                    format!("Senkrechte ⊥ {}{} durch {}", pa.name, pb.name, pt.name)
                 } else {
                     "Senkrechte".into()
+                }
+            }
+            GeoShapeKind::Parallel {
+                line_a,
+                line_b,
+                through,
+            } => {
+                if let (Some(pa), Some(pb), Some(pt)) = (
+                    self.get_point(*line_a),
+                    self.get_point(*line_b),
+                    self.get_point(*through),
+                ) {
+                    format!("Parallele ∥ {}{} durch {}", pa.name, pb.name, pt.name)
+                } else {
+                    "Parallele".into()
+                }
+            }
+            GeoShapeKind::PerpBisector { a, b } => {
+                if let (Some(pa), Some(pb)) = (self.get_point(*a), self.get_point(*b)) {
+                    format!("Mittelsenkrechte zu {}{}", pa.name, pb.name)
+                } else {
+                    "Mittelsenkrechte".into()
+                }
+            }
+            GeoShapeKind::AngleBisector { a, vertex, c } => {
+                if let (Some(pa), Some(pv), Some(pc)) = (
+                    self.get_point(*a),
+                    self.get_point(*vertex),
+                    self.get_point(*c),
+                ) {
+                    format!("Winkelhalbierende ∠{}{}{}", pa.name, pv.name, pc.name)
+                } else {
+                    "Winkelhalbierende".into()
                 }
             }
             GeoShapeKind::Angle { a, vertex, c } => {
@@ -264,8 +343,7 @@ impl GeoScene2D {
         let pa = self.get_point(a)?.pos;
         let pb = self.get_point(b)?.pos;
         let pc = self.get_point(c)?.pos;
-        let d = 2.0
-            * (pa.x * (pb.y - pc.y) + pb.x * (pc.y - pa.y) + pc.x * (pa.y - pb.y));
+        let d = 2.0 * (pa.x * (pb.y - pc.y) + pb.x * (pc.y - pa.y) + pc.x * (pa.y - pb.y));
         if d.abs() < 1e-10 {
             return None;
         }

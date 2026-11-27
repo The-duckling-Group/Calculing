@@ -1,4 +1,4 @@
-name: Build & Release Calculing (Linux & Windows .exe)
+name: Build & Release Duckling Calc (Linux & Windows .exe)
 
 on:
   push:
@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   build-windows:
-    name: Build Windows x86_64 (.exe)
+    name: Build Windows x86_64 (DucklingCalc.exe)
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -32,9 +32,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-calculing-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-duckling-calc-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-calculing-
+            ${{ runner.os }}-duckling-calc-
 
       - name: Run unit tests
         run: cargo test -p calculing-core
@@ -46,17 +46,17 @@ jobs:
         shell: bash
         run: |
           mkdir -p pkg-win
-          cp target/release/calculing.exe pkg-win/
+          cp target/release/duckling-calc.exe pkg-win/DucklingCalc.exe
           cp README.md pkg-win/
           cd pkg-win
-          7z a ../calculing-windows-x86_64.zip calculing.exe README.md
+          7z a ../duckling-calc-windows-x86_64.zip DucklingCalc.exe README.md
           cd ..
 
       - name: Upload Windows Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: calculing-windows-x86_64
-          path: calculing-windows-x86_64.zip
+          name: duckling-calc-windows-x86_64
+          path: duckling-calc-windows-x86_64.zip
           if-no-files-found: error
 
   build-linux:
@@ -81,9 +81,9 @@ jobs:
             ~/.cargo/registry
             ~/.cargo/git
             target
-          key: ${{ runner.os }}-calculing-${{ hashFiles('**/Cargo.lock') }}
+          key: ${{ runner.os }}-duckling-calc-${{ hashFiles('**/Cargo.lock') }}
           restore-keys: |
-            ${{ runner.os }}-calculing-
+            ${{ runner.os }}-duckling-calc-
 
       - name: Run unit tests
         run: cargo test --workspace
@@ -94,21 +94,21 @@ jobs:
       - name: Package DucklingOS / Linux Archive
         run: |
           mkdir -p pkg-linux/assets pkg-linux/arch
-          cp target/release/calculing pkg-linux/
-          cp assets/calculing.desktop pkg-linux/assets/
-          cp assets/calculing.png pkg-linux/assets/
-          cp assets/calculing-64.png pkg-linux/assets/
+          cp target/release/duckling-calc pkg-linux/
+          cp assets/duckling-calc.desktop pkg-linux/assets/
+          cp assets/duckling-calc.png pkg-linux/assets/
+          cp assets/duckling-calc-64.png pkg-linux/assets/
           cp arch/install-arch.sh pkg-linux/arch/
           cp arch/PKGBUILD pkg-linux/arch/
           cp README.md pkg-linux/
-          chmod +x pkg-linux/calculing pkg-linux/arch/install-arch.sh
-          tar -czvf calculing-linux-x86_64.tar.gz -C pkg-linux .
+          chmod +x pkg-linux/duckling-calc pkg-linux/arch/install-arch.sh
+          tar -czvf duckling-calc-linux-x86_64.tar.gz -C pkg-linux .
 
       - name: Upload Linux Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: calculing-linux-x86_64
-          path: calculing-linux-x86_64.tar.gz
+          name: duckling-calc-linux-x86_64
+          path: duckling-calc-linux-x86_64.tar.gz
           if-no-files-found: error
 
   publish:
@@ -120,19 +120,19 @@ jobs:
       - name: Download Windows artifact
         uses: actions/download-artifact@v4
         with:
-          name: calculing-windows-x86_64
+          name: duckling-calc-windows-x86_64
 
       - name: Download Linux artifact
         uses: actions/download-artifact@v4
         with:
-          name: calculing-linux-x86_64
+          name: duckling-calc-linux-x86_64
 
       - name: Create / Update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
-            calculing-windows-x86_64.zip
-            calculing-linux-x86_64.tar.gz
+            duckling-calc-windows-x86_64.zip
+            duckling-calc-linux-x86_64.tar.gz
           draft: false
           prerelease: false
           generate_release_notes: true

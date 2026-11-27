@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Duckling Calc
+GenericName=Scientific, Graphing, 3D & CAS Calculator Suite
+GenericName[de]=Wissenschaftlicher, Grafik-, 3D-, Vektor- & CAS-Rechner
+Comment=Professional Calculator & GeoGebra-Class Suite for DucklingOS
+Comment[de]=Professionelle Rechner-Suite (Standard/Wissenschaftlich, 2D/3D-Grafik, Körper, Vektoren, Matrizen & CAS) für DucklingOS
+Exec=duckling-calc
+Icon=duckling-calc
+Terminal=false
+Categories=Education;Science;Math;Utility;Calculator;
+Keywords=calculator;duckling;math;graph;desmos;geogebra;3d;vectors;cas;matrix;ducklingos;rechner;
+StartupNotify=true
+StartupWMClass=duckling-calc

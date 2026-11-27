@@ -1,7 +1,7 @@
-use crate::theme::{card_frame, ACCENT_CORAL, ACCENT_GOLD, ACCENT_SKY, ACCENT_TEAL};
+use crate::theme::{accent_primary, card_frame, section_heading, text_muted, text_primary};
 use calculing_core::ast::format_clean_f64;
 use calculing_core::linalg::Matrix;
-use egui::{CentralPanel, DragValue, Grid, RichText, ScrollArea, Ui};
+use egui::{CentralPanel, Color32, DragValue, Grid, RichText, ScrollArea, Ui};
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -10,7 +10,7 @@ pub struct MatrixState {
     pub mat_b: Matrix,
     pub rhs_b: Vec<f64>,
     pub scalar: f64,
-    pub result_title: String,
+    pub result_title: Option<String>,
     pub result_matrix: Option<Matrix>,
     pub result_lines: Vec<String>,
     pub error_msg: Option<String>,
@@ -18,32 +18,23 @@ pub struct MatrixState {
 
 impl Default for MatrixState {
     fn default() -> Self {
-        let mut mat_a = Matrix::zeros(3, 3);
-        mat_a.data = vec![2.0, 1.0, -1.0, -3.0, -1.0, 2.0, -2.0, 1.0, 2.0];
-
-        let mut mat_b = Matrix::zeros(3, 3);
-        mat_b.data = vec![1.0, 0.0, 2.0, -1.0, 3.0, 1.0, 0.0, 2.0, 1.0];
-
-        let rhs_b = vec![8.0, -11.0, -3.0];
-
-        let mut s = Self {
-            mat_a,
-            mat_b,
-            rhs_b,
+        // Clean identity initialization — no pre-loaded arbitrary numbers!
+        Self {
+            mat_a: Matrix::identity(3),
+            mat_b: Matrix::identity(3),
+            rhs_b: vec![0.0, 0.0, 0.0],
             scalar: 2.0,
-            result_title: "Lösung A · x = b (Gauß-Jordan)".into(),
+            result_title: None,
             result_matrix: None,
             result_lines: Vec::new(),
             error_msg: None,
-        };
-        s.run_solve_ax_b();
-        s
+        }
     }
 }
 
 impl MatrixState {
     fn clear_output(&mut self, title: impl Into<String>) {
-        self.result_title = title.into();
+        self.result_title = Some(title.into());
         self.result_matrix = None;
         self.result_lines.clear();
         self.error_msg = None;
@@ -56,7 +47,7 @@ impl MatrixState {
             Ok(sol) => {
                 for (i, val) in sol.iter().enumerate() {
                     self.result_lines
-                        .push(format!("x{} = {}", i + 1, format_clean_f64(*val)));
+                        .push(format!("x_{} = {}", i + 1, format_clean_f64(*val)));
                 }
             }
             Err(e) => self.error_msg = Some(e),
@@ -65,58 +56,51 @@ impl MatrixState {
 
     pub fn ui(&mut self, ui: &mut Ui, dark_mode: bool) {
         CentralPanel::default().show(ui, |ui| {
-            ui.heading("Matrizen-Rechner, Determinante, Inverse & LGS-Löser");
-            ui.separator();
-
             ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
                     ui.columns(2, |cols| {
-                        // Matrix A + Vector b
                         card_frame(dark_mode).show(&mut cols[0], |ui| {
-                            matrix_editor_ui(ui, "Matrix A", &mut self.mat_a, ACCENT_GOLD);
+                            matrix_editor_ui(ui, "MATRIX A", &mut self.mat_a, dark_mode);
                             if self.rhs_b.len() != self.mat_a.rows {
                                 self.rhs_b.resize(self.mat_a.rows, 0.0);
                             }
                             ui.separator();
-                            ui.label(
-                                RichText::new("Rechte Seite Vektor b (für A · x = b):")
-                                    .size(12.5)
-                                    .color(ACCENT_SKY),
-                            );
+                            ui.label(section_heading("VEKTOR B (FÜR LGS A · X = B)", dark_mode));
                             ui.horizontal_wrapped(|ui| {
                                 for (i, bv) in self.rhs_b.iter_mut().enumerate() {
                                     ui.add(
                                         DragValue::new(bv)
                                             .speed(0.2)
-                                            .prefix(format!("b{}: ", i + 1)),
+                                            .prefix(format!("b_{}: ", i + 1)),
                                     );
                                 }
                             });
                         });
 
-                        // Matrix B
                         card_frame(dark_mode).show(&mut cols[1], |ui| {
-                            matrix_editor_ui(ui, "Matrix B", &mut self.mat_b, ACCENT_TEAL);
+                            matrix_editor_ui(ui, "MATRIX B", &mut self.mat_b, dark_mode);
                             ui.separator();
                             ui.horizontal(|ui| {
-                                if ui.small_button("A <-> B tauschen").clicked() {
+                                if ui.small_button("A ↔ B tauschen").clicked() {
                                     std::mem::swap(&mut self.mat_a, &mut self.mat_b);
                                 }
-                                if ui.small_button("A = Einheitsmatrix I").clicked() {
+                                if ui.small_button("Nullmatrix").clicked() {
+                                    self.mat_a = Matrix::zeros(self.mat_a.rows, self.mat_a.cols);
+                                }
+                                if ui.small_button("Einheitsmatrix I").clicked() {
                                     let n = self.mat_a.rows.max(2);
                                     self.mat_a = Matrix::identity(n);
                                 }
-                                ui.small("Skalar k:");
+                                ui.small("k =");
                                 ui.add(DragValue::new(&mut self.scalar).speed(0.25));
                             });
                         });
                     });
 
                     ui.add_space(8.0);
-                    // Matrix Operations Action Bar
                     card_frame(dark_mode).show(ui, |ui| {
-                        ui.label(RichText::new("Operationen ausführen").strong());
+                        ui.label(section_heading("MATRIZENOPERATIONEN", dark_mode));
                         ui.horizontal_wrapped(|ui| {
                             if ui.button("A + B").clicked() {
                                 self.clear_output("Summe A + B");
@@ -141,13 +125,13 @@ impl MatrixState {
                             }
                             if ui.button("k · A").clicked() {
                                 self.clear_output(format!(
-                                    "Skalarmultiplikation {} · A",
+                                    "Skalarprodukt {} · A",
                                     format_clean_f64(self.scalar)
                                 ));
                                 self.result_matrix = Some(self.mat_a.scale(self.scalar));
                             }
-                            if ui.button("Transponierte A^T").clicked() {
-                                self.clear_output("Transponierte Matrix A^T");
+                            if ui.button("Transponierte Aᵀ").clicked() {
+                                self.clear_output("Transponierte Matrix Aᵀ");
                                 self.result_matrix = Some(self.mat_a.transpose());
                             }
                             if ui.button("A²").clicked() {
@@ -164,38 +148,34 @@ impl MatrixState {
                                     Err(e) => self.error_msg = Some(e),
                                 }
                             }
-                            if ui.button("det(A) & Spur").clicked() {
+                            if ui.button("det(A), Spur & Rang").clicked() {
                                 self.clear_output("Determinante, Spur & Rang von A");
                                 match (self.mat_a.det(), self.mat_a.trace()) {
                                     (Ok(d), Ok(tr)) => {
                                         let (_, rank, _) = self.mat_a.rref_with_steps();
-                                        self.result_lines.push(format!(
-                                            "Determinante det(A) = {}",
-                                            format_clean_f64(d)
-                                        ));
-                                        self.result_lines.push(format!(
-                                            "Spur tr(A) = {}",
-                                            format_clean_f64(tr)
-                                        ));
+                                        self.result_lines
+                                            .push(format!("det(A) = {}", format_clean_f64(d)));
+                                        self.result_lines
+                                            .push(format!("Spur tr(A) = {}", format_clean_f64(tr)));
                                         self.result_lines.push(format!("Rang rg(A) = {}", rank));
                                     }
                                     (Err(e), _) | (_, Err(e)) => self.error_msg = Some(e),
                                 }
                             }
-                            if ui.button("Inverse A^-1").clicked() {
-                                self.clear_output("Inverse Matrix A^-1");
+                            if ui.button("Inverse A⁻¹").clicked() {
+                                self.clear_output("Inverse Matrix A⁻¹");
                                 match self.mat_a.inverse() {
                                     Ok(inv) => self.result_matrix = Some(inv),
                                     Err(e) => self.error_msg = Some(e),
                                 }
                             }
                             if ui.button("Gauß-Jordan RREF(A)").clicked() {
-                                self.clear_output("Reduzierte Zeilenstufenform RREF(A) inkl. Schritte");
+                                self.clear_output("Reduzierte Zeilenstufenform RREF(A)");
                                 let (rref, rank, steps) = self.mat_a.rref_with_steps();
                                 self.result_matrix = Some(rref);
                                 self.result_lines.push(format!("Rang rg(A) = {}", rank));
                                 for s in steps {
-                                    self.result_lines.push(format!("- {}", s));
+                                    self.result_lines.push(format!("• {}", s));
                                 }
                             }
                             if ui.button("Eigenwerte λ(A)").clicked() {
@@ -205,66 +185,75 @@ impl MatrixState {
                                     Err(e) => self.error_msg = Some(e),
                                 }
                             }
-                            if ui
-                                .button(RichText::new("LGS lösen: A · x = b").strong().color(ACCENT_GOLD))
-                                .clicked()
-                            {
+                            if ui.button("LGS lösen: A · x = b").clicked() {
                                 self.run_solve_ax_b();
                             }
                         });
                     });
 
-                    ui.add_space(8.0);
-                    // Result Display Card
-                    card_frame(dark_mode).show(ui, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(
-                                RichText::new(&self.result_title)
-                                    .strong()
-                                    .size(15.0)
-                                    .color(ACCENT_GOLD),
-                            );
-                            if let Some(rm) = &self.result_matrix {
-                                if ui.small_button("Ergebnis -> Matrix A").clicked() {
-                                    self.mat_a = rm.clone();
+                    if let Some(title) = &self.result_title {
+                        let title_owned = title.clone();
+                        ui.add_space(8.0);
+                        card_frame(dark_mode).show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new(title_owned)
+                                        .strong()
+                                        .color(text_primary(dark_mode)),
+                                );
+                                if let Some(rm) = &self.result_matrix {
+                                    if ui.small_button("In Matrix A übernehmen").clicked() {
+                                        self.mat_a = rm.clone();
+                                    }
                                 }
+                            });
+                            ui.separator();
+
+                            if let Some(err) = &self.error_msg {
+                                ui.colored_label(Color32::from_rgb(239, 68, 68), err);
+                            }
+
+                            if let Some(rm) = &self.result_matrix {
+                                Grid::new("matrix_result_clean")
+                                    .striped(true)
+                                    .spacing([18.0, 6.0])
+                                    .show(ui, |ui| {
+                                        for r in 0..rm.rows {
+                                            for c in 0..rm.cols {
+                                                ui.monospace(format!(
+                                                    "{:>10}",
+                                                    format_clean_f64(rm.get(r, c))
+                                                ));
+                                            }
+                                            ui.end_row();
+                                        }
+                                    });
+                            }
+
+                            for line in &self.result_lines {
+                                ui.label(
+                                    RichText::new(line)
+                                        .monospace()
+                                        .color(accent_primary(dark_mode)),
+                                );
                             }
                         });
-                        ui.separator();
-
-                        if let Some(err) = &self.error_msg {
-                            ui.colored_label(ACCENT_CORAL, format!("! {}", err));
-                        }
-
-                        if let Some(rm) = &self.result_matrix {
-                            Grid::new("matrix_result_grid")
-                                .striped(true)
-                                .spacing([18.0, 6.0])
-                                .show(ui, |ui| {
-                                    for r in 0..rm.rows {
-                                        for c in 0..rm.cols {
-                                            ui.monospace(format!(
-                                                "{:>10}",
-                                                format_clean_f64(rm.get(r, c))
-                                            ));
-                                        }
-                                        ui.end_row();
-                                    }
-                                });
-                        }
-
-                        for line in &self.result_lines {
-                            ui.colored_label(ACCENT_TEAL, RichText::new(line).monospace().size(14.0));
-                        }
-                    });
+                    } else {
+                        ui.add_space(12.0);
+                        ui.label(
+                            RichText::new("Bearbeite oben die Einträge von Matrix A / B und wähle eine Operation.")
+                                .size(12.5)
+                                .color(text_muted(dark_mode)),
+                        );
+                    }
                 });
         });
     }
 }
 
-fn matrix_editor_ui(ui: &mut Ui, title: &str, mat: &mut Matrix, color: egui::Color32) {
+fn matrix_editor_ui(ui: &mut Ui, title: &str, mat: &mut Matrix, dark_mode: bool) {
     ui.horizontal(|ui| {
-        ui.label(RichText::new(title).strong().size(15.0).color(color));
+        ui.label(section_heading(title, dark_mode));
         let mut r = mat.rows;
         let mut c = mat.cols;
         ui.small("Zeilen:");

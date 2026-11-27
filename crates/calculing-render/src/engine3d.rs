@@ -9,8 +9,8 @@ use std::f64::consts::TAU;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Colormap3D {
-    ObsidianGold,
-    TealOcean,
+    GeoCobaltTeal,
+    ObsidianAmber,
     Thermal,
     Emerald,
     SolidColor,
@@ -18,8 +18,8 @@ pub enum Colormap3D {
 
 impl Colormap3D {
     pub const ALL: [Colormap3D; 5] = [
-        Self::ObsidianGold,
-        Self::TealOcean,
+        Self::GeoCobaltTeal,
+        Self::ObsidianAmber,
         Self::Thermal,
         Self::Emerald,
         Self::SolidColor,
@@ -27,10 +27,10 @@ impl Colormap3D {
 
     pub fn label(self) -> &'static str {
         match self {
-            Self::ObsidianGold => "Duckling Gold & Teal",
-            Self::TealOcean => "Arktis-Ozean",
-            Self::Thermal => "Thermal Spektrum",
-            Self::Emerald => "Smaragd Höhenfeld",
+            Self::GeoCobaltTeal => "Kobalt & Türkis",
+            Self::ObsidianAmber => "Ozean & Bernstein",
+            Self::Thermal => "Thermal-Spektrum",
+            Self::Emerald => "Smaragd-Höhenfeld",
             Self::SolidColor => "Unifarben",
         }
     }
@@ -39,16 +39,16 @@ impl Colormap3D {
         let u = t.clamp(0.0, 1.0) as f32;
         match self {
             Self::SolidColor => fallback,
-            Self::ObsidianGold => lerp3(
+            Self::GeoCobaltTeal => lerp3(
+                Color32::from_rgb(37, 99, 235),
+                Color32::from_rgb(20, 184, 166),
+                Color32::from_rgb(153, 246, 228),
+                u,
+            ),
+            Self::ObsidianAmber => lerp3(
                 Color32::from_rgb(20, 128, 138),
                 Color32::from_rgb(45, 212, 191),
                 Color32::from_rgb(245, 183, 49),
-                u,
-            ),
-            Self::TealOcean => lerp3(
-                Color32::from_rgb(18, 62, 124),
-                Color32::from_rgb(38, 166, 188),
-                Color32::from_rgb(186, 242, 239),
                 u,
             ),
             Self::Thermal => lerp3(
@@ -93,20 +93,22 @@ pub struct Camera3D {
     pub orthographic: bool,
     pub auto_rotate: bool,
     pub show_axes: bool,
-    pub show_xy_grid: bool,
+    pub show_xy_plane: bool,
+    pub show_box: bool,
 }
 
 impl Default for Camera3D {
     fn default() -> Self {
         Self {
-            yaw: -0.72,
-            pitch: 0.48,
+            yaw: -0.68,
+            pitch: 0.44,
             distance: 13.5,
             target: Vec3::ZERO,
             orthographic: false,
             auto_rotate: false,
             show_axes: true,
-            show_xy_grid: true,
+            show_xy_plane: true,
+            show_box: false,
         }
     }
 }
@@ -117,7 +119,6 @@ impl Camera3D {
     }
 
     pub fn basis(&self) -> (Vec3, Vec3, Vec3, Vec3) {
-        // Z-up spherical coordinates around `target`
         let cp = self.pitch.cos();
         let sp = self.pitch.sin();
         let cy = self.yaw.cos();
@@ -141,12 +142,11 @@ impl Camera3D {
         (eye, right, up, forward)
     }
 
-    /// Projects a 3D world point `(x, y, z)` to `(screen_pos, depth_along_view)`.
     pub fn project(&self, rect: Rect, p: Vec3) -> Option<(Pos2, f64)> {
         let (eye, right, up, forward) = self.basis();
         let rel = p.sub(eye);
         let z_cam = rel.dot(forward);
-        if !self.orthographic && z_cam <= 0.2 {
+        if !self.orthographic && z_cam <= 0.25 {
             return None;
         }
         let x_cam = rel.dot(right);
@@ -156,7 +156,7 @@ impl Camera3D {
         let scale = if self.orthographic {
             min_dim / (self.distance * 0.95).max(0.1)
         } else {
-            (min_dim * 1.05) / z_cam
+            (min_dim * 1.06) / z_cam
         };
 
         let center = rect.center();
@@ -215,7 +215,9 @@ enum Prim3D {
 impl Prim3D {
     fn depth(&self) -> f64 {
         match self {
-            Self::Tri { depth, .. } | Self::Line { depth, .. } | Self::Point { depth, .. } => *depth,
+            Self::Tri { depth, .. } | Self::Line { depth, .. } | Self::Point { depth, .. } => {
+                *depth
+            }
         }
     }
 }
@@ -230,21 +232,44 @@ pub struct Scene3DBuffer {
 impl Scene3DBuffer {
     pub fn new(rect: Rect, cam: Camera3D) -> Self {
         Self {
-            prims: Vec::with_capacity(4096),
+            prims: Vec::with_capacity(6144),
             rect,
             cam,
             light_dir: Vec3::new(0.45, -0.55, 0.72).normalize(),
         }
     }
 
+    /// GeoGebra-authentic 3D Coordinate Frame: subtle translucent XY plane, grid lines, colored X/Y/Z axes, and numeric scale ticks!
     pub fn add_reference_frame(&mut self, extent: f64, dark_mode: bool) {
         let grid_col = if dark_mode {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 22)
+            Color32::from_rgba_unmultiplied(255, 255, 255, 20)
         } else {
-            Color32::from_rgba_unmultiplied(15, 23, 42, 28)
+            Color32::from_rgba_unmultiplied(15, 23, 42, 26)
+        };
+        let plane_tint = if dark_mode {
+            Color32::from_rgb(56, 68, 92)
+        } else {
+            Color32::from_rgb(203, 213, 225)
         };
 
-        if self.cam.show_xy_grid {
+        if self.cam.show_xy_plane {
+            let sub = 6usize;
+            let step = (2.0 * extent) / (sub as f64);
+            for ix in 0..sub {
+                let x0 = -extent + (ix as f64) * step;
+                let x1 = x0 + step;
+                for iy in 0..sub {
+                    let y0 = -extent + (iy as f64) * step;
+                    let y1 = y0 + step;
+                    let a = Vec3::new(x0, y0, 0.0);
+                    let b = Vec3::new(x1, y0, 0.0);
+                    let c = Vec3::new(x1, y1, 0.0);
+                    let d = Vec3::new(x0, y1, 0.0);
+                    self.add_flat_triangle(a, b, c, plane_tint, if dark_mode { 24 } else { 55 });
+                    self.add_flat_triangle(a, c, d, plane_tint, if dark_mode { 24 } else { 55 });
+                }
+            }
+
             let n = extent.round().clamp(3.0, 12.0) as i32;
             for i in -n..=n {
                 let v = i as f64;
@@ -261,20 +286,131 @@ impl Scene3DBuffer {
             }
         }
 
+        if self.cam.show_box {
+            let e = extent;
+            let box_c = if dark_mode {
+                Color32::from_rgba_unmultiplied(148, 163, 184, 48)
+            } else {
+                Color32::from_rgba_unmultiplied(100, 116, 139, 64)
+            };
+            let corners = [
+                Vec3::new(-e, -e, -e),
+                Vec3::new(e, -e, -e),
+                Vec3::new(e, e, -e),
+                Vec3::new(-e, e, -e),
+                Vec3::new(-e, -e, e),
+                Vec3::new(e, -e, e),
+                Vec3::new(e, e, e),
+                Vec3::new(-e, e, e),
+            ];
+            for (i, j) in [
+                (0, 1),
+                (1, 2),
+                (2, 3),
+                (3, 0),
+                (4, 5),
+                (5, 6),
+                (6, 7),
+                (7, 4),
+                (0, 4),
+                (1, 5),
+                (2, 6),
+                (3, 7),
+            ] {
+                self.add_segment(corners[i], corners[j], Stroke::new(1.0, box_c));
+            }
+        }
+
         if self.cam.show_axes {
             let len = extent * 1.12;
-            let cx = Color32::from_rgb(244, 93, 108); // X Red-Coral
-            let cy = Color32::from_rgb(52, 211, 153); // Y Emerald
-            let cz = Color32::from_rgb(56, 189, 248); // Z Sky Blue
+            let cx = if dark_mode {
+                Color32::from_rgb(239, 68, 68)
+            } else {
+                Color32::from_rgb(210, 45, 45)
+            };
+            let cy = if dark_mode {
+                Color32::from_rgb(34, 197, 94)
+            } else {
+                Color32::from_rgb(22, 163, 74)
+            };
+            let cz = if dark_mode {
+                Color32::from_rgb(59, 130, 246)
+            } else {
+                Color32::from_rgb(37, 99, 235)
+            };
+            let tick_lbl_col = if dark_mode {
+                Color32::from_rgb(156, 166, 184)
+            } else {
+                Color32::from_rgb(71, 85, 105)
+            };
 
-            self.add_segment(Vec3::new(-len, 0.0, 0.0), Vec3::ZERO, Stroke::new(1.1, cx.gamma_multiply(0.45)));
-            self.add_segment(Vec3::new(0.0, -len, 0.0), Vec3::ZERO, Stroke::new(1.1, cy.gamma_multiply(0.45)));
-            self.add_segment(Vec3::new(0.0, 0.0, -len * 0.7), Vec3::ZERO, Stroke::new(1.1, cz.gamma_multiply(0.45)));
+            self.add_segment(
+                Vec3::new(-len, 0.0, 0.0),
+                Vec3::ZERO,
+                Stroke::new(1.3, cx.gamma_multiply(0.55)),
+            );
+            self.add_segment(
+                Vec3::new(0.0, -len, 0.0),
+                Vec3::ZERO,
+                Stroke::new(1.3, cy.gamma_multiply(0.55)),
+            );
+            self.add_segment(
+                Vec3::new(0.0, 0.0, -len * 0.8),
+                Vec3::ZERO,
+                Stroke::new(1.3, cz.gamma_multiply(0.55)),
+            );
 
-            self.add_arrow(Vec3::ZERO, Vec3::new(len, 0.0, 0.0), cx, 2.2, Some("X".into()));
-            self.add_arrow(Vec3::ZERO, Vec3::new(0.0, len, 0.0), cy, 2.2, Some("Y".into()));
-            self.add_arrow(Vec3::ZERO, Vec3::new(0.0, 0.0, len * 0.9), cz, 2.2, Some("Z".into()));
+            self.add_arrow(Vec3::ZERO, Vec3::new(len, 0.0, 0.0), cx, 2.2, Some("x".into()));
+            self.add_arrow(Vec3::ZERO, Vec3::new(0.0, len, 0.0), cy, 2.2, Some("y".into()));
+            self.add_arrow(
+                Vec3::ZERO,
+                Vec3::new(0.0, 0.0, len * 0.95),
+                cz,
+                2.2,
+                Some("z".into()),
+            );
+
+            // Numeric tick marks along X, Y, Z axes (every 2 units)
+            let max_t = (extent.floor() as i32).max(2);
+            let tick_step = if max_t >= 6 { 2 } else { 1 };
+            let mut k = -max_t;
+            while k <= max_t {
+                if k != 0 && k % tick_step == 0 {
+                    let kf = k as f64;
+                    self.add_point(Vec3::new(kf, 0.0, -0.12), 0.0, tick_lbl_col, Some(format!("{}", k)));
+                    self.add_point(Vec3::new(0.0, kf, -0.12), 0.0, tick_lbl_col, Some(format!("{}", k)));
+                    if kf.abs() <= len * 0.78 {
+                        self.add_point(Vec3::new(0.12, 0.0, kf), 0.0, tick_lbl_col, Some(format!("{}", k)));
+                    }
+                }
+                k += 1;
+            }
         }
+    }
+
+    fn add_flat_triangle(&mut self, v0: Vec3, v1: Vec3, v2: Vec3, col: Color32, alpha: u8) {
+        let (Some((p0, d0)), Some((p1, d1)), Some((p2, d2))) = (
+            self.cam.project(self.rect, v0),
+            self.cam.project(self.rect, v1),
+            self.cam.project(self.rect, v2),
+        ) else {
+            return;
+        };
+        let cross_2d = (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x);
+        if cross_2d.abs() < 0.35 {
+            return;
+        }
+        let ordered_pts = if cross_2d > 0.0 {
+            [p0, p1, p2]
+        } else {
+            [p0, p2, p1]
+        };
+        self.prims.push(Prim3D::Tri {
+            pts: ordered_pts,
+            fill: Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), alpha),
+            stroke: Stroke::NONE,
+            depth: (d0 + d1 + d2) / 3.0 + 0.05,
+        });
     }
 
     pub fn add_segment(&mut self, a: Vec3, b: Vec3, stroke: Stroke) {
@@ -302,7 +438,6 @@ impl Scene3DBuffer {
         }
     }
 
-    /// Adds a shaded 3D vector arrow with a true 3D cone arrowhead!
     pub fn add_arrow(
         &mut self,
         origin: Vec3,
@@ -318,13 +453,12 @@ impl Scene3DBuffer {
             return;
         }
         let u = dir.scale(1.0 / len);
-        let head_len = (len * 0.18).clamp(0.18, 0.52);
-        let head_rad = head_len * 0.36;
+        let head_len = (len * 0.16).clamp(0.16, 0.46);
+        let head_rad = head_len * 0.35;
         let shaft_end = tip.sub(u.scale(head_len * 0.85));
 
         self.add_segment(origin, shaft_end, Stroke::new(width, color));
 
-        // Orthogonal basis for 3D cone head
         let helper = if u.z.abs() < 0.9 { Vec3::Z } else { Vec3::X };
         let b1 = u.cross(helper).normalize();
         let b2 = u.cross(b1).normalize();
@@ -385,8 +519,8 @@ impl Scene3DBuffer {
 
         let diffuse = n.dot(self.light_dir).max(0.0);
         let half_vec = self.light_dir.add(view_dir).normalize();
-        let spec = n.dot(half_vec).max(0.0).powi(24) * 0.28;
-        let intensity = (0.36 + 0.62 * diffuse) as f32;
+        let spec = n.dot(half_vec).max(0.0).powi(24) * 0.25;
+        let intensity = (0.38 + 0.60 * diffuse) as f32;
 
         let r = ((base_col.r() as f32) * intensity + 255.0 * (spec as f32)).clamp(0.0, 255.0) as u8;
         let g = ((base_col.g() as f32) * intensity + 255.0 * (spec as f32)).clamp(0.0, 255.0) as u8;
@@ -423,7 +557,7 @@ impl Scene3DBuffer {
         }
         if show_wireframe {
             let wire_col = if show_faces {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 135)
+                Color32::from_rgba_unmultiplied(255, 255, 255, 125)
             } else {
                 color
             };
@@ -431,13 +565,12 @@ impl Scene3DBuffer {
                 self.add_segment(
                     mesh.vertices[edge[0]],
                     mesh.vertices[edge[1]],
-                    Stroke::new(if show_faces { 1.1 } else { 1.8 }, wire_col),
+                    Stroke::new(if show_faces { 1.05 } else { 1.8 }, wire_col),
                 );
             }
         }
     }
 
-    /// Tessellates and shades an explicit 3D surface `z = f(x, y)` over `[-extent, extent]^2`.
     #[allow(clippy::too_many_arguments)]
     pub fn add_surface_z_fxy(
         &mut self,
@@ -478,7 +611,7 @@ impl Scene3DBuffer {
         let z_span = (z_max - z_min).max(1e-6);
         let alpha = (opacity.clamp(0.1, 1.0) * 255.0) as u8;
         let wire_stroke = if wireframe {
-            Stroke::new(0.65, Color32::from_rgba_unmultiplied(15, 23, 42, 95))
+            Stroke::new(0.6, Color32::from_rgba_unmultiplied(15, 23, 42, 85))
         } else {
             Stroke::NONE
         };
@@ -522,7 +655,147 @@ impl Scene3DBuffer {
         }
     }
 
-    /// Renders a 3D parametric space curve `(x(t), y(t), z(t))` over `[t_min, t_max]`.
+    /// GeoGebra 3D Implicit Surface Renderer (`F(x, y, z) = 0`) using Marching Tetrahedra!
+    /// Plots spheres (`x^2+y^2+z^2=9`), cylinders (`x^2+y^2=4`), cones (`x^2+y^2=z^2`), hyperboloids, planes, etc.!
+    #[allow(clippy::too_many_arguments)]
+    pub fn add_implicit_surface_3d(
+        &mut self,
+        diff_expr: &Expr,
+        env: &EvalEnv,
+        extent: f64,
+        res: usize,
+        color: Color32,
+        opacity: f32,
+        wireframe: bool,
+    ) {
+        let n = res.clamp(10, 28);
+        let mut sub = env.clone();
+        let step = (2.0 * extent) / (n as f64);
+        let stride_y = n + 1;
+        let stride_z = (n + 1) * (n + 1);
+
+        let mut vals = vec![f64::NAN; (n + 1) * (n + 1) * (n + 1)];
+        let mut positions = vec![Vec3::ZERO; (n + 1) * (n + 1) * (n + 1)];
+
+        for iz in 0..=n {
+            let z = -extent + (iz as f64) * step;
+            sub.set_var("z", z);
+            for iy in 0..=n {
+                let y = -extent + (iy as f64) * step;
+                sub.set_var("y", y);
+                for ix in 0..=n {
+                    let x = -extent + (ix as f64) * step;
+                    sub.set_var("x", x);
+                    let idx = iz * stride_z + iy * stride_y + ix;
+                    positions[idx] = Vec3::new(x, y, z);
+                    vals[idx] = sub.eval_real(diff_expr).unwrap_or(f64::NAN);
+                }
+            }
+        }
+
+        let alpha = (opacity.clamp(0.1, 1.0) * 255.0) as u8;
+        let wire_stroke = if wireframe {
+            Stroke::new(0.55, Color32::from_rgba_unmultiplied(15, 23, 42, 75))
+        } else {
+            Stroke::NONE
+        };
+
+        // Kuhn decomposition of each cube into 6 tetrahedra sharing body diagonal (0 -> 7)
+        const TETS: [[usize; 4]; 6] = [
+            [0, 5, 1, 6],
+            [0, 1, 2, 6],
+            [0, 2, 3, 6],
+            [0, 3, 7, 6],
+            [0, 7, 4, 6],
+            [0, 4, 5, 6],
+        ];
+
+        let interp_edge = |pa: Vec3, pb: Vec3, va: f64, vb: f64| -> Vec3 {
+            if (vb - va).abs() < 1e-14 {
+                pa.add(pb).scale(0.5)
+            } else {
+                let t = (-va / (vb - va)).clamp(0.0, 1.0);
+                pa.add(pb.sub(pa).scale(t))
+            }
+        };
+
+        for iz in 0..n {
+            for iy in 0..n {
+                for ix in 0..n {
+                    let c = [
+                        iz * stride_z + iy * stride_y + ix,
+                        iz * stride_z + iy * stride_y + (ix + 1),
+                        iz * stride_z + (iy + 1) * stride_y + (ix + 1),
+                        iz * stride_z + (iy + 1) * stride_y + ix,
+                        (iz + 1) * stride_z + iy * stride_y + ix,
+                        (iz + 1) * stride_z + iy * stride_y + (ix + 1),
+                        (iz + 1) * stride_z + (iy + 1) * stride_y + (ix + 1),
+                        (iz + 1) * stride_z + (iy + 1) * stride_y + ix,
+                    ];
+
+                    let mut all_finite = true;
+                    let mut all_pos = true;
+                    let mut all_neg = true;
+                    for &ci in &c {
+                        let v = vals[ci];
+                        if !v.is_finite() {
+                            all_finite = false;
+                            break;
+                        }
+                        if v < 0.0 {
+                            all_pos = false;
+                        } else {
+                            all_neg = false;
+                        }
+                    }
+                    if !all_finite || all_pos || all_neg {
+                        continue;
+                    }
+
+                    for tet in &TETS {
+                        let mut pos_idx = Vec::with_capacity(4);
+                        let mut neg_idx = Vec::with_capacity(4);
+                        for &ti in tet {
+                            let v = vals[c[ti]];
+                            if v >= 0.0 {
+                                pos_idx.push(c[ti]);
+                            } else {
+                                neg_idx.push(c[ti]);
+                            }
+                        }
+                        match (pos_idx.len(), neg_idx.len()) {
+                            (1, 3) => {
+                                let a = pos_idx[0];
+                                let p0 = interp_edge(positions[a], positions[neg_idx[0]], vals[a], vals[neg_idx[0]]);
+                                let p1 = interp_edge(positions[a], positions[neg_idx[1]], vals[a], vals[neg_idx[1]]);
+                                let p2 = interp_edge(positions[a], positions[neg_idx[2]], vals[a], vals[neg_idx[2]]);
+                                self.add_shaded_triangle(p0, p1, p2, color, alpha, wire_stroke);
+                            }
+                            (3, 1) => {
+                                let a = neg_idx[0];
+                                let p0 = interp_edge(positions[a], positions[pos_idx[0]], vals[a], vals[pos_idx[0]]);
+                                let p1 = interp_edge(positions[a], positions[pos_idx[1]], vals[a], vals[pos_idx[1]]);
+                                let p2 = interp_edge(positions[a], positions[pos_idx[2]], vals[a], vals[pos_idx[2]]);
+                                self.add_shaded_triangle(p0, p1, p2, color, alpha, wire_stroke);
+                            }
+                            (2, 2) => {
+                                let (a0, a1) = (pos_idx[0], pos_idx[1]);
+                                let (b0, b1) = (neg_idx[0], neg_idx[1]);
+                                let q0 = interp_edge(positions[a0], positions[b0], vals[a0], vals[b0]);
+                                let q1 = interp_edge(positions[a0], positions[b1], vals[a0], vals[b1]);
+                                let q2 = interp_edge(positions[a1], positions[b1], vals[a1], vals[b1]);
+                                let q3 = interp_edge(positions[a1], positions[b0], vals[a1], vals[b0]);
+                                self.add_shaded_triangle(q0, q1, q2, color, alpha, wire_stroke);
+                                self.add_shaded_triangle(q0, q2, q3, color, alpha, wire_stroke);
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn add_space_curve(
         &mut self,
@@ -561,7 +834,6 @@ impl Scene3DBuffer {
         }
     }
 
-    /// Renders an analytic 3D Plane patch `n · x = d` inside `extent`.
     pub fn add_plane_patch(&mut self, plane: &Plane3D, extent: f64, color: Color32, alpha: u8) {
         let nn = plane.normal.norm_sq();
         if nn < 1e-12 {
@@ -599,26 +871,25 @@ impl Scene3DBuffer {
                 self.add_shaded_triangle(q00, q11, q01, color, alpha, Stroke::NONE);
             }
         }
-        let border = Stroke::new(1.5, color);
+        let border = Stroke::new(1.4, color);
         self.add_segment(c0, c1, border);
         self.add_segment(c1, c2, border);
         self.add_segment(c2, c3, border);
         self.add_segment(c3, c0, border);
     }
 
-    /// Flushes all 3D primitives sorted back-to-front by camera depth onto the `egui::Painter`.
     pub fn render(mut self, painter: &Painter, dark_mode: bool) {
         let bg = if dark_mode {
-            Color32::from_rgb(11, 14, 20)
+            Color32::from_rgb(16, 18, 24)
         } else {
-            Color32::from_rgb(246, 248, 252)
+            Color32::from_rgb(248, 250, 252)
         };
         painter.rect_filled(self.rect, 0.0, bg);
 
         self.prims
             .sort_by(|a, b| b.depth().partial_cmp(&a.depth()).unwrap_or(Ordering::Equal));
 
-        let font = FontId::monospace(12.0);
+        let font = FontId::proportional(11.5);
         for prim in self.prims {
             match prim {
                 Prim3D::Tri {

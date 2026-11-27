@@ -1,7 +1,7 @@
 use crate::ast::{format_clean_f64, BinaryOp, CompOp, Expr, Statement, UnaryOp};
 use crate::cas::{
-    differentiate_nth, format_fraction, integrate_simpson, limit_numerical, prime_factorization_str,
-    simplify, solve_real_roots, taylor_series,
+    differentiate_nth, format_fraction, integrate_simpson, integrate_symbolic, limit_numerical,
+    prime_factorization_str, simplify, solve_real_roots, taylor_series,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -11,6 +11,7 @@ use std::f64::consts::{E, PI, TAU};
 pub enum AngleUnit {
     Radians,
     Degrees,
+    Gradians,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -140,7 +141,7 @@ impl Complex {
                 format!("{}i", format_clean_f64(self.im))
             }
         } else {
-            let sign = if self.im >= 0.0 { "+" } else { "-" };
+            let sign = if self.im >= 0.0 { "+" } else { "−" };
             let abs_im = self.im.abs();
             let im_part = if (abs_im - 1.0).abs() < 1e-11 {
                 "i".into()
@@ -162,9 +163,11 @@ pub struct UserFunction {
 pub struct EvalEnv {
     pub vars: HashMap<String, f64>,
     pub complex_vars: HashMap<String, Complex>,
+    pub points: HashMap<String, Vec<f64>>,
     pub funcs: HashMap<String, UserFunction>,
     pub angle_unit: AngleUnit,
     pub ans: Complex,
+    pub memory: f64,
 }
 
 impl Default for EvalEnv {
@@ -183,9 +186,11 @@ impl Default for EvalEnv {
         Self {
             vars,
             complex_vars: HashMap::new(),
+            points: HashMap::new(),
             funcs: HashMap::new(),
             angle_unit: AngleUnit::Radians,
             ans: Complex::ZERO,
+            memory: 0.0,
         }
     }
 }
@@ -208,21 +213,32 @@ impl EvalEnv {
         }
     }
 
-    fn to_rad(&self, v: f64) -> f64 {
+    /// Resolves either a direct expression `x^2 - 4` or a function identifier `f` to its underlying body `Expr`.
+    pub fn resolve_func_expr(&self, expr: &Expr) -> Expr {
+        if let Expr::Var(fname) = expr {
+            if let Some(uf) = self.funcs.get(fname) {
+                return uf.body.clone();
+            }
+        }
+        expr.clone()
+    }
+
+    pub fn to_rad(&self, v: f64) -> f64 {
         match self.angle_unit {
             AngleUnit::Radians => v,
             AngleUnit::Degrees => v.to_radians(),
+            AngleUnit::Gradians => v * PI / 200.0,
         }
     }
 
-    fn from_rad(&self, rad: f64) -> f64 {
+    pub fn from_rad(&self, rad: f64) -> f64 {
         match self.angle_unit {
             AngleUnit::Radians => rad,
             AngleUnit::Degrees => rad.to_degrees(),
+            AngleUnit::Gradians => rad * 200.0 / PI,
         }
     }
 
-    /// Ultra-fast real-valued evaluator used for 2D/3D graphing, marching squares, and numerical solvers.
     pub fn eval_real(&self, expr: &Expr) -> Result<f64, String> {
         self.eval_real_depth(expr, 0)
     }
@@ -236,6 +252,11 @@ impl EvalEnv {
             Expr::Var(name) => self
                 .get_real(name)
                 .ok_or_else(|| format!("Unbekannte Variable '{}'", name)),
+            Expr::Compare { op, left, right } => {
+                let l = self.eval_real_depth(left, depth + 1)?;
+                let r = self.eval_real_depth(right, depth + 1)?;
+                Ok(if op.check(l, r) { 1.0 } else { 0.0 })
+            }
             Expr::Unary { op, expr } => {
                 let v = self.eval_real_depth(expr, depth + 1)?;
                 match op {
@@ -268,7 +289,6 @@ impl EvalEnv {
     }
 
     fn eval_call_real(&self, name: &str, args: &[Expr], depth: u8) -> Result<f64, String> {
-        // Check user-defined function first
         if let Some(uf) = self.funcs.get(name) {
             if uf.params.len() != args.len() {
                 return Err(format!(
@@ -288,18 +308,43 @@ impl EvalEnv {
 
         let lname = name.to_ascii_lowercase();
 
-        // Special symbolic/calculus functions that take variable names!
         match lname.as_str() {
-            "diff" | "ableitung" => {
-                if args.is_empty() {
-                    return Err("diff(expr, [var], [x0]) erwartet mindestens 1 Argument".into());
+            "if" | "wenn" => {
+                if args.len() < 2 {
+                    return Err("Wenn(Bedingung, Dann, [Sonst]) benötigt mindestens 2 Argumente".into());
                 }
+                let cond = self.eval_real_depth(&args[0], depth)?;
+                if cond > 0.5 {
+                    return self.eval_real_depth(&args[1], depth);
+                } else if args.len() >= 3 {
+                    return self.eval_real_depth(&args[2], depth);
+                } else {
+                    return Ok(f64::NAN);
+                }
+            }
+            "abstand" | "distance" => {
+                if args.len() == 2 {
+                    if let (Some(p1), Some(p2)) =
+                        (self.resolve_point(&args[0]), self.resolve_point(&args[1]))
+                    {
+                        let len = p1.len().min(p2.len());
+                        let sq: f64 = (0..len).map(|k| (p1[k] - p2[k]).powi(2)).sum();
+                        return Ok(sq.sqrt());
+                    }
+                }
+                return Err("Abstand(A, B) erwartet 2 Punkte".into());
+            }
+            "diff" | "ableitung" | "derivative" => {
+                if args.is_empty() {
+                    return Err("Ableitung(f, [x], [x0]) erwartet mindestens 1 Argument".into());
+                }
+                let target_expr = self.resolve_func_expr(&args[0]);
                 let var = if args.len() >= 2 {
                     extract_var_name(&args[1]).unwrap_or_else(|| "x".into())
                 } else {
                     "x".into()
                 };
-                let deriv = differentiate_nth(&args[0], &var, 1);
+                let deriv = differentiate_nth(&target_expr, &var, 1);
                 if args.len() >= 3 {
                     let at = self.eval_real_depth(&args[2], depth)?;
                     let mut sub = self.clone();
@@ -309,17 +354,36 @@ impl EvalEnv {
                 return self.eval_real_depth(&deriv, depth);
             }
             "integrate" | "integral" | "int" => {
-                if args.len() < 4 {
-                    return Err("integrate(expr, var, a, b) erwartet 4 Argumente".into());
+                if args.is_empty() {
+                    return Err("Integral(f, [x], a, b) erwartet Argumente".into());
                 }
-                let var = extract_var_name(&args[1]).unwrap_or_else(|| "x".into());
-                let a = self.eval_real_depth(&args[2], depth)?;
-                let b = self.eval_real_depth(&args[3], depth)?;
-                return integrate_simpson(&args[0], &var, a, b, self);
+                let target_expr = self.resolve_func_expr(&args[0]);
+                // GeoGebra 3-arg shorthand: `Integral(f, a, b)` (variable defaults to "x")!
+                if args.len() == 3 && extract_var_name(&args[1]).is_none() {
+                    let a = self.eval_real_depth(&args[1], depth)?;
+                    let b = self.eval_real_depth(&args[2], depth)?;
+                    return integrate_simpson(&target_expr, "x", a, b, self);
+                }
+                if args.len() >= 4 {
+                    let var = extract_var_name(&args[1]).unwrap_or_else(|| "x".into());
+                    let a = self.eval_real_depth(&args[2], depth)?;
+                    let b = self.eval_real_depth(&args[3], depth)?;
+                    return integrate_simpson(&target_expr, &var, a, b, self);
+                }
+                // 1-arg or 2-arg evaluated at current x (for plotting `y = Integral(f)`!)
+                let var = args
+                    .get(1)
+                    .and_then(extract_var_name)
+                    .unwrap_or_else(|| "x".into());
+                if let Some(anti) = integrate_symbolic(&target_expr, &var) {
+                    return self.eval_real_depth(&anti, depth);
+                }
+                let x_cur = self.get_real(&var).unwrap_or(0.0);
+                return integrate_simpson(&target_expr, &var, 0.0, x_cur, self);
             }
-            "sum" => {
+            "sum" | "summe" => {
                 if args.len() < 4 {
-                    return Err("sum(expr, k, start, end) erwartet 4 Argumente".into());
+                    return Err("Summe(Ausdruck, k, Start, Ende) erwartet 4 Argumente".into());
                 }
                 let var = extract_var_name(&args[1]).unwrap_or_else(|| "k".into());
                 let start = self.eval_real_depth(&args[2], depth)?.round() as i64;
@@ -335,9 +399,9 @@ impl EvalEnv {
                 }
                 return Ok(total);
             }
-            "prod" => {
+            "prod" | "produkt" => {
                 if args.len() < 4 {
-                    return Err("prod(expr, k, start, end) erwartet 4 Argumente".into());
+                    return Err("Produkt(Ausdruck, k, Start, Ende) erwartet 4 Argumente".into());
                 }
                 let var = extract_var_name(&args[1]).unwrap_or_else(|| "k".into());
                 let start = self.eval_real_depth(&args[2], depth)?.round() as i64;
@@ -353,13 +417,18 @@ impl EvalEnv {
                 }
                 return Ok(total);
             }
-            "limit" | "lim" => {
-                if args.len() < 3 {
-                    return Err("limit(expr, x, a) erwartet 3 Argumente".into());
+            "limit" | "lim" | "grenzwert" => {
+                if args.len() < 2 {
+                    return Err("Grenzwert(f, [x], Zielwert) erwartet Argumente".into());
+                }
+                let target_expr = self.resolve_func_expr(&args[0]);
+                if args.len() == 2 {
+                    let target = self.eval_real_depth(&args[1], depth)?;
+                    return limit_numerical(&target_expr, "x", target, self);
                 }
                 let var = extract_var_name(&args[1]).unwrap_or_else(|| "x".into());
                 let target = self.eval_real_depth(&args[2], depth)?;
-                return limit_numerical(&args[0], &var, target, self);
+                return limit_numerical(&target_expr, &var, target, self);
             }
             _ => {}
         }
@@ -497,11 +566,43 @@ impl EvalEnv {
                 let sigma = vals.get(2).copied().unwrap_or(1.0);
                 0.5 * (1.0 + erf_approx((x - mu) / (sigma * std::f64::consts::SQRT_2)))
             }
+            "binompdf" => {
+                if vals.len() < 3 {
+                    return Err("binompdf(n, p, k) benötigt 3 Argumente".into());
+                }
+                let (n, p, k) = (vals[0].round(), vals[1], vals[2].round());
+                binomial_coeff(n, k) * p.powf(k) * (1.0 - p).powf(n - k)
+            }
+            "binomcdf" => {
+                if vals.len() < 3 {
+                    return Err("binomcdf(n, p, k) benötigt 3 Argumente".into());
+                }
+                let (n, p, k_max) = (vals[0].round(), vals[1], vals[2].round() as i64);
+                let mut acc = 0.0;
+                for k in 0..=k_max.max(0) {
+                    let kf = k as f64;
+                    acc += binomial_coeff(n, kf) * p.powf(kf) * (1.0 - p).powf(n - kf);
+                }
+                acc
+            }
             _ => return Err(format!("Unbekannte Funktion '{}'", name)),
         })
     }
 
-    /// Evaluates Complex-capable expressions for the Scientific / CAS calculator.
+    pub fn resolve_point(&self, expr: &Expr) -> Option<Vec<f64>> {
+        match expr {
+            Expr::Var(name) => self.points.get(name).cloned(),
+            Expr::Tuple(items) => {
+                let mut v = Vec::with_capacity(items.len());
+                for it in items {
+                    v.push(self.eval_real(it).ok()?);
+                }
+                Some(v)
+            }
+            _ => None,
+        }
+    }
+
     pub fn eval_complex(&self, expr: &Expr) -> Result<Complex, String> {
         match expr {
             Expr::Number(n) => Ok(Complex::real(*n)),
@@ -517,6 +618,11 @@ impl EvalEnv {
                 } else {
                     Err(format!("Unbekannte Variable '{}'", name))
                 }
+            }
+            Expr::Compare { op, left, right } => {
+                let l = self.eval_real(left)?;
+                let r = self.eval_real(right)?;
+                Ok(Complex::real(if op.check(l, r) { 1.0 } else { 0.0 }))
             }
             Expr::Unary { op, expr } => {
                 let v = self.eval_complex(expr)?;
@@ -543,9 +649,15 @@ impl EvalEnv {
             }
             Expr::Call { name, args } => {
                 let lname = name.to_ascii_lowercase();
-                if matches!(lname.as_str(), "re" | "im" | "arg" | "conj" | "abs" | "sqrt" | "exp" | "ln" | "sin" | "cos") && args.len() == 1 {
+                if matches!(
+                    lname.as_str(),
+                    "re" | "im" | "arg" | "conj" | "abs" | "sqrt" | "exp" | "ln" | "sin" | "cos"
+                ) && args.len() == 1
+                {
                     let z = self.eval_complex(&args[0])?;
-                    if !z.is_real() || matches!(lname.as_str(), "re" | "im" | "arg" | "conj" | "sqrt") {
+                    if !z.is_real()
+                        || matches!(lname.as_str(), "re" | "im" | "arg" | "conj" | "sqrt")
+                    {
                         return Ok(match lname.as_str() {
                             "re" => Complex::real(z.re),
                             "im" => Complex::real(z.im),
@@ -574,7 +686,6 @@ impl EvalEnv {
         }
     }
 
-    /// High-level interactive CAS / Scientific evaluation returning rich formatted output + exact / symbolic insights.
     pub fn execute_interactive(&mut self, input: &str) -> Result<CasOutput, String> {
         let trimmed = input.trim();
         if trimmed.is_empty() {
@@ -596,15 +707,29 @@ impl EvalEnv {
                 );
                 Ok(CasOutput {
                     primary: display,
-                    secondary: Some("Funktion gespeichert".into()),
+                    secondary: Some("Funktion definiert".into()),
                     numeric: None,
                 })
             }
             Statement::Comparison { lhs, op, rhs } => {
-                // Variable assignment if LHS is a single variable name not equal to x and op is `=`
                 if op == CompOp::Eq {
                     if let Expr::Var(vname) = &lhs {
-                        // Check if vname does NOT appear on RHS; if not and vname != "x", treat as variable assignment!
+                        // Named point/vector assignment: `A = (2, 3)`
+                        if let Expr::Tuple(items) = &rhs {
+                            let mut coords = Vec::with_capacity(items.len());
+                            for it in items {
+                                coords.push(self.eval_real(it)?);
+                            }
+                            let formatted: Vec<String> =
+                                coords.iter().map(|c| format_clean_f64(*c)).collect();
+                            self.points.insert(vname.clone(), coords);
+                            return Ok(CasOutput {
+                                primary: format!("{} = ({})", vname, formatted.join(", ")),
+                                secondary: Some("Punkt / Vektor gespeichert".into()),
+                                numeric: None,
+                            });
+                        }
+
                         let mut rhs_vars = std::collections::BTreeSet::new();
                         rhs.collect_free_vars(&mut rhs_vars);
                         if !rhs_vars.contains(vname) && vname != "x" {
@@ -628,7 +753,6 @@ impl EvalEnv {
                         }
                     }
 
-                    // Otherwise solve equation lhs = rhs!
                     let diff_expr = Expr::Binary {
                         op: BinaryOp::Sub,
                         left: Box::new(lhs),
@@ -643,10 +767,10 @@ impl EvalEnv {
                         .cloned()
                         .unwrap_or_else(|| "x".into());
 
-                    let roots = solve_real_roots(&diff_expr, &solve_var, -100.0, 100.0, self);
+                    let roots = solve_real_roots(&diff_expr, &solve_var, -200.0, 200.0, self);
                     if roots.is_empty() {
                         return Ok(CasOutput {
-                            primary: format!("Keine reelle Lösung in [-100, 100] für {}", solve_var),
+                            primary: format!("Keine reelle Lösung in [-200, 200] für {}", solve_var),
                             secondary: None,
                             numeric: None,
                         });
@@ -657,17 +781,16 @@ impl EvalEnv {
                         .collect();
                     return Ok(CasOutput {
                         primary: formatted.join("  ;  "),
-                        secondary: Some(format!("{} Nullstelle(n) gefunden", roots.len())),
+                        secondary: Some(format!("{} Lösung(en)", roots.len())),
                         numeric: roots.first().copied().map(Complex::real),
                     });
                 }
 
-                // Inequality evaluation
                 let lv = self.eval_real(&lhs)?;
                 let rv = self.eval_real(&rhs)?;
                 let ok = op.check(lv, rv);
                 Ok(CasOutput {
-                    primary: if ok { "wahr (true)" } else { "falsch (false)" }.into(),
+                    primary: if ok { "wahr" } else { "falsch" }.into(),
                     secondary: Some(format!(
                         "{} {} {}",
                         format_clean_f64(lv),
@@ -678,60 +801,91 @@ impl EvalEnv {
                 })
             }
             Statement::Expr(expr) => {
-                // Check for symbolic CAS top-level commands first
                 if let Expr::Call { name, args } = &expr {
                     let lname = name.to_ascii_lowercase();
                     match lname.as_str() {
-                        "diff" | "ableitung" if args.len() <= 2 => {
+                        "diff" | "ableitung" | "derivative" if !args.is_empty() && args.len() <= 2 => {
+                            let target = self.resolve_func_expr(&args[0]);
                             let var = args
                                 .get(1)
                                 .and_then(extract_var_name)
                                 .unwrap_or_else(|| "x".into());
-                            let deriv = differentiate_nth(&args[0], &var, 1);
+                            let deriv = differentiate_nth(&target, &var, 1);
                             return Ok(CasOutput {
-                                primary: format!("d/d{} = {}", var, deriv),
-                                secondary: Some(format!("Symbolische Ableitung nach {}", var)),
+                                primary: format!("{}", deriv),
+                                secondary: Some(format!("Ableitung d/d{}", var)),
                                 numeric: None,
                             });
                         }
-                        "diff" | "ableitung" if args.len() == 3 => {
-                            // Could be diff(expr, x, order_or_point) — let's show symbolic nth if integer 1..=6 AND point value!
+                        "diff" | "ableitung" | "derivative" if args.len() == 3 => {
+                            let target = self.resolve_func_expr(&args[0]);
                             let var = extract_var_name(&args[1]).unwrap_or_else(|| "x".into());
                             let third = self.eval_real(&args[2])?;
                             if third.fract() == 0.0 && (1.0..=6.0).contains(&third) {
                                 let n = third as usize;
-                                let deriv_n = differentiate_nth(&args[0], &var, n);
+                                let deriv_n = differentiate_nth(&target, &var, n);
                                 return Ok(CasOutput {
-                                    primary: format!("d^{}/d{}^{} = {}", n, var, n, deriv_n),
-                                    secondary: Some(format!("{}. symbolische Ableitung", n)),
+                                    primary: format!("{}", deriv_n),
+                                    secondary: Some(format!("{}. Ableitung nach {}", n, var)),
                                     numeric: None,
                                 });
                             }
                         }
-                        "taylor" => {
-                            if args.is_empty() {
-                                return Err("taylor(expr, [x], [x0], [ordnung])".into());
-                            }
+                        "stammfunktion"
+                        | "integrate"
+                        | "integral"
+                        | "int"
+                            if !args.is_empty() && args.len() <= 2 =>
+                        {
+                            let target = self.resolve_func_expr(&args[0]);
                             let var = args
                                 .get(1)
                                 .and_then(extract_var_name)
                                 .unwrap_or_else(|| "x".into());
-                            let x0 = args
-                                .get(2)
-                                .map(|a| self.eval_real(a))
-                                .transpose()?
-                                .unwrap_or(0.0);
-                            let order = args
-                                .get(3)
-                                .map(|a| self.eval_real(a))
-                                .transpose()?
-                                .unwrap_or(5.0)
-                                .clamp(1.0, 9.0) as usize;
-                            let poly = taylor_series(&args[0], &var, x0, order, self)?;
+                            if let Some(anti) = integrate_symbolic(&target, &var) {
+                                return Ok(CasOutput {
+                                    primary: format!("{} + C", anti),
+                                    secondary: Some(format!("Symbolische Stammfunktion ∫ d{}", var)),
+                                    numeric: None,
+                                });
+                            } else {
+                                return Err(
+                                    "Keine elementare Stammfunktion — nutze Integral(f, x, a, b) für bestimmte Integrale".into(),
+                                );
+                            }
+                        }
+                        "taylor" | "taylorpolynom" => {
+                            if args.is_empty() {
+                                return Err("Taylorpolynom(f, [x], [x0], [Grad])".into());
+                            }
+                            let target = self.resolve_func_expr(&args[0]);
+                            let (var, x0, order) = if args.len() == 3 && extract_var_name(&args[1]).is_none() {
+                                (
+                                    "x".into(),
+                                    self.eval_real(&args[1])?,
+                                    self.eval_real(&args[2])?.clamp(1.0, 9.0) as usize,
+                                )
+                            } else {
+                                (
+                                    args.get(1)
+                                        .and_then(extract_var_name)
+                                        .unwrap_or_else(|| "x".into()),
+                                    args.get(2)
+                                        .map(|a| self.eval_real(a))
+                                        .transpose()?
+                                        .unwrap_or(0.0),
+                                    args.get(3)
+                                        .map(|a| self.eval_real(a))
+                                        .transpose()?
+                                        .unwrap_or(5.0)
+                                        .clamp(1.0, 9.0) as usize,
+                                )
+                            };
+                            let poly = taylor_series(&target, &var, x0, order, self)?;
                             return Ok(CasOutput {
-                                primary: format!("T_{}({}) = {}", order, var, poly),
+                                primary: format!("{}", poly),
                                 secondary: Some(format!(
-                                    "Taylor-Polynom {}. Ordnung um {} = {}",
+                                    "Taylorpolynom {}. Grades um {} = {}",
                                     order,
                                     var,
                                     format_clean_f64(x0)
@@ -739,15 +893,16 @@ impl EvalEnv {
                                 numeric: None,
                             });
                         }
-                        "solve" | "loese" => {
+                        "solve" | "loese" | "nullstelle" | "roots" => {
                             if args.is_empty() {
                                 return Err("solve(Gleichung, [x]) benötigt mindestens 1 Argument".into());
                             }
+                            let target = self.resolve_func_expr(&args[0]);
                             let var = args
                                 .get(1)
                                 .and_then(extract_var_name)
                                 .unwrap_or_else(|| "x".into());
-                            let roots = solve_real_roots(&args[0], &var, -200.0, 200.0, self);
+                            let roots = solve_real_roots(&target, &var, -200.0, 200.0, self);
                             if roots.is_empty() {
                                 return Ok(CasOutput {
                                     primary: "Keine reellen Nullstellen in [-200, 200]".into(),
@@ -765,7 +920,82 @@ impl EvalEnv {
                                 numeric: roots.first().copied().map(Complex::real),
                             });
                         }
-                        "factor" => {
+                        "extremum" if !args.is_empty() => {
+                            let target = self.resolve_func_expr(&args[0]);
+                            let d1 = differentiate_nth(&target, "x", 1);
+                            let d2 = differentiate_nth(&target, "x", 2);
+                            let crit = solve_real_roots(&d1, "x", -100.0, 100.0, self);
+                            let mut sub = self.clone();
+                            let mut pts = Vec::new();
+                            for cx in crit {
+                                sub.set_var("x", cx);
+                                let y = sub.eval_real(&target).unwrap_or(f64::NAN);
+                                let c2 = sub.eval_real(&d2).unwrap_or(0.0);
+                                if y.is_finite() && c2.abs() > 1e-6 {
+                                    let kind = if c2 < 0.0 { "HP" } else { "TP" };
+                                    pts.push(format!(
+                                        "{}({}, {})",
+                                        kind,
+                                        format_clean_f64(cx),
+                                        format_clean_f64(y)
+                                    ));
+                                }
+                            }
+                            return Ok(CasOutput {
+                                primary: if pts.is_empty() {
+                                    "Keine lokalen Extrema gefunden".into()
+                                } else {
+                                    pts.join("  ;  ")
+                                },
+                                secondary: Some("Hoch-/Tiefpunkte (f'(x) = 0)".into()),
+                                numeric: None,
+                            });
+                        }
+                        "wendepunkt" | "inflectionpoint" if !args.is_empty() => {
+                            let target = self.resolve_func_expr(&args[0]);
+                            let d2 = differentiate_nth(&target, "x", 2);
+                            let d3 = differentiate_nth(&target, "x", 3);
+                            let cand = solve_real_roots(&d2, "x", -100.0, 100.0, self);
+                            let mut sub = self.clone();
+                            let mut pts = Vec::new();
+                            for wx in cand {
+                                sub.set_var("x", wx);
+                                let y = sub.eval_real(&target).unwrap_or(f64::NAN);
+                                let c3 = sub.eval_real(&d3).unwrap_or(0.0);
+                                if y.is_finite() && c3.abs() > 1e-6 {
+                                    pts.push(format!(
+                                        "WP({}, {})",
+                                        format_clean_f64(wx),
+                                        format_clean_f64(y)
+                                    ));
+                                }
+                            }
+                            return Ok(CasOutput {
+                                primary: if pts.is_empty() {
+                                    "Keine Wendepunkte gefunden".into()
+                                } else {
+                                    pts.join("  ;  ")
+                                },
+                                secondary: Some("Wendepunkte (f''(x) = 0, f'''(x) ≠ 0)".into()),
+                                numeric: None,
+                            });
+                        }
+                        "mittelpunkt" | "midpoint" if args.len() == 2 => {
+                            if let (Some(p1), Some(p2)) =
+                                (self.resolve_point(&args[0]), self.resolve_point(&args[1]))
+                            {
+                                let len = p1.len().min(p2.len());
+                                let mid: Vec<String> = (0..len)
+                                    .map(|k| format_clean_f64(0.5 * (p1[k] + p2[k])))
+                                    .collect();
+                                return Ok(CasOutput {
+                                    primary: format!("({})", mid.join(", ")),
+                                    secondary: Some("Mittelpunkt".into()),
+                                    numeric: None,
+                                });
+                            }
+                        }
+                        "factor" if !args.is_empty() => {
                             let val = self.eval_real(&args[0])?;
                             let n = val.round() as i64;
                             return Ok(CasOutput {
@@ -774,9 +1004,10 @@ impl EvalEnv {
                                 numeric: Some(Complex::real(n as f64)),
                             });
                         }
-                        "frac" => {
+                        "frac" if !args.is_empty() => {
                             let val = self.eval_real(&args[0])?;
                             let fstr = format_fraction(val)
+                                .map(|s| s.trim_start_matches("= ").to_string())
                                 .unwrap_or_else(|| format_clean_f64(val));
                             return Ok(CasOutput {
                                 primary: fstr,
@@ -788,7 +1019,6 @@ impl EvalEnv {
                     }
                 }
 
-                // Tuple evaluation e.g. `(2 + 3, sin(pi/2))`
                 if let Expr::Tuple(items) = &expr {
                     let mut parts = Vec::new();
                     for it in items {
@@ -796,12 +1026,11 @@ impl EvalEnv {
                     }
                     return Ok(CasOutput {
                         primary: format!("({})", parts.join(", ")),
-                        secondary: Some(format!("{}-D Vektor / Punkt", items.len())),
+                        secondary: Some(format!("{}-D Punkt / Vektor", items.len())),
                         numeric: None,
                     });
                 }
 
-                // Standard numeric / complex evaluation; if unbound variables exist, simplify symbolically!
                 match self.eval_complex(&expr) {
                     Ok(c) => {
                         self.ans = c;

@@ -4,16 +4,17 @@
 )]
 
 mod app;
+mod icons;
 mod keypad;
 mod theme;
 mod views;
 
-use app::{CalculingApp, SuiteMode};
+use app::{DucklingCalcApp, SuiteMode};
 use calculing_core::eval::EvalEnv;
 use std::sync::Arc;
 
 fn load_embedded_icon() -> Option<Arc<egui::IconData>> {
-    let png_bytes = include_bytes!("../../../assets/calculing-64.png");
+    let png_bytes = include_bytes!("../../../assets/duckling-calc-64.png");
     let img = image::load_from_memory(png_bytes).ok()?.into_rgba8();
     let (width, height) = img.dimensions();
     Some(Arc::new(egui::IconData {
@@ -24,21 +25,25 @@ fn load_embedded_icon() -> Option<Arc<egui::IconData>> {
 }
 
 fn print_cli_help() {
-    println!("Calculing v1.0.0 — All-in-One Graphing, 3D Solids, Vectors & CAS Suite");
-    println!("Entwickelt von The Duckling Group für DucklingOS (Linux) & Windows\n");
+    println!("Duckling Calc v2.0.0 — Rechner-Suite für DucklingOS (Linux) & Windows");
+    println!("Entwickelt von The Duckling Group\n");
     println!("Verwendung:");
-    println!("  calculing                        Startet die grafische Rechner-Suite");
-    println!("  calculing --mode <MODUS>         Startet direkt in einem Modus:");
-    println!("                                   2d | 3d | vectors | cas | matrix | geo | stats");
-    println!("  calculing --keypad               Startet mit geöffneter Mathe-Tastatur");
-    println!("  calculing --eval \"<AUSDRUCK>\"    Berechnet einen Ausdruck / CAS-Befehl direkt im Terminal");
-    println!("  calculing --help                 Zeigt diese Hilfe an");
+    println!("  duckling-calc                        Startet Duckling Calc");
+    println!("  duckling-calc --mode <MODUS>         Startet direkt in einem Modus:");
+    println!("                                       calc | 2d | 3d | cas | vectors | matrix | stats");
+    println!("  duckling-calc --keypad               Startet mit geöffneter Bildschirmtastatur");
+    println!("  duckling-calc --fresh                Startet mit leerem Arbeitsbereich");
+    println!("  duckling-calc --open <DATEI.json>    Öffnet eine gespeicherte Arbeitsmappe");
+    println!("  duckling-calc --eval \"<AUSDRUCK>\"    Berechnet einen Ausdruck direkt im Terminal");
 }
 
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().collect();
     let mut initial_mode: Option<SuiteMode> = None;
     let mut start_keypad = false;
+    let mut fresh_session = false;
+    let mut matrix_submode = false;
+    let mut open_json: Option<String> = None;
 
     let mut i = 1;
     while i < args.len() {
@@ -70,12 +75,23 @@ fn main() -> eframe::Result {
             }
             "--mode" | "-m" => {
                 if let Some(m_str) = args.get(i + 1) {
+                    if m_str.eq_ignore_ascii_case("matrix") || m_str.eq_ignore_ascii_case("mat") {
+                        matrix_submode = true;
+                    }
                     initial_mode = SuiteMode::from_cli(m_str);
                     i += 1;
                 }
             }
-            "--keypad" => {
-                start_keypad = true;
+            "--open" | "-o" => {
+                if let Some(p) = args.get(i + 1) {
+                    open_json = Some(p.clone());
+                    i += 1;
+                }
+            }
+            "--keypad" => start_keypad = true,
+            "--fresh" => fresh_session = true,
+            other if other.ends_with(".json") => {
+                open_json = Some(other.to_string());
             }
             _ => {}
         }
@@ -83,10 +99,10 @@ fn main() -> eframe::Result {
     }
 
     let mut viewport = egui::ViewportBuilder::default()
-        .with_title("Calculing — DucklingOS Graphing, 3D, Vector & CAS Suite")
-        .with_app_id("calculing")
-        .with_inner_size([1340.0, 840.0])
-        .with_min_inner_size([860.0, 560.0]);
+        .with_title("Duckling Calc")
+        .with_app_id("duckling-calc")
+        .with_inner_size([1360.0, 850.0])
+        .with_min_inner_size([880.0, 560.0]);
 
     if let Some(icon) = load_embedded_icon() {
         viewport = viewport.with_icon(icon);
@@ -98,12 +114,28 @@ fn main() -> eframe::Result {
     };
 
     eframe::run_native(
-        "Calculing",
+        "Duckling Calc",
         native_options,
         Box::new(move |cc| {
-            let mut app = CalculingApp::new(cc, initial_mode);
+            let mut app = DucklingCalcApp::new(cc, initial_mode, fresh_session);
+            if let Some(path) = &open_json {
+                if let Ok(raw) = std::fs::read_to_string(path) {
+                    if let Ok(loaded) = serde_json::from_str::<DucklingCalcApp>(&raw) {
+                        let keep_tex = app.logo_tex.take();
+                        app = loaded;
+                        app.logo_tex = keep_tex;
+                        theme::apply_duckling_theme(&cc.egui_ctx, app.dark_mode);
+                    }
+                }
+            }
+            if let Some(m) = initial_mode {
+                app.mode = m;
+            }
             if start_keypad {
                 app.show_keypad = true;
+            }
+            if matrix_submode {
+                app.vectors.sub_mode = views::vectors::LinearSubMode::Matrices;
             }
             Ok(Box::new(app))
         }),

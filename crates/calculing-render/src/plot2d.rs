@@ -1,15 +1,39 @@
 use crate::camera2d::Camera2D;
 use calculing_core::ast::{format_clean_f64, parse_statement, BinaryOp, CompOp, Expr, Statement};
+use calculing_core::cas::{
+    differentiate_nth, integrate_simpson, integrate_symbolic, solve_real_roots, taylor_series,
+};
 use calculing_core::eval::{EvalEnv, UserFunction};
 use egui::{Color32, FontId, Painter, Pos2, Rect, Shape, Stroke};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::f64::consts::TAU;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LineStyle2D {
+    Solid,
+    Dashed,
+    Dotted,
+}
+
+impl LineStyle2D {
+    pub const ALL: [LineStyle2D; 3] = [Self::Solid, Self::Dashed, Self::Dotted];
+
+    pub fn label_de(self) -> &'static str {
+        match self {
+            Self::Solid => "Durchgezogen",
+            Self::Dashed => "Gestrichelt",
+            Self::Dotted => "Gepunktet",
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SpecialPointKind {
     Root,
     YIntercept,
     Extremum,
+    Inflection,
     Intersection,
 }
 
@@ -17,8 +41,9 @@ impl SpecialPointKind {
     pub fn label_de(self) -> &'static str {
         match self {
             Self::Root => "Nullstelle",
-            Self::YIntercept => "y-Achsenabschnitt",
+            Self::YIntercept => "y-Achsenschnittpunkt",
             Self::Extremum => "Extrempunkt",
+            Self::Inflection => "Wendepunkt",
             Self::Intersection => "Schnittpunkt",
         }
     }
@@ -42,6 +67,7 @@ pub enum ClassifiedPlot2D {
     ExplicitY {
         func_name: Option<String>,
         expr: Expr,
+        derived_note: Option<String>,
     },
     ExplicitX {
         expr: Expr,
@@ -54,6 +80,7 @@ pub enum ClassifiedPlot2D {
         y_expr: Expr,
     },
     PointOrVec {
+        name: Option<String>,
         x: f64,
         y: f64,
         as_vector: bool,
@@ -62,6 +89,19 @@ pub enum ClassifiedPlot2D {
         diff_expr: Expr,
         op: CompOp,
     },
+    DefiniteIntegral {
+        expr: Expr,
+        a: f64,
+        b: f64,
+        area: f64,
+    },
+    PointList {
+        summary: String,
+        points: Vec<(String, f64, f64)>,
+    },
+    ScalarResult {
+        text: String,
+    },
     Error(String),
 }
 
@@ -69,6 +109,7 @@ pub fn classify_and_register_2d(
     raw: &str,
     env: &mut EvalEnv,
     as_vector_hint: bool,
+    x_bounds: (f64, f64),
 ) -> ClassifiedPlot2D {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -82,17 +123,20 @@ pub fn classify_and_register_2d(
 
     match stmt {
         Statement::FuncDef { name, params, body } => {
+            // Check if RHS is a GeoGebra command like `g(x) = Ableitung(f)`
+            let resolved_body = expand_geogebra_expr_2d(&body, env);
             env.funcs.insert(
                 name.clone(),
                 UserFunction {
                     params: params.clone(),
-                    body: body.clone(),
+                    body: resolved_body.clone(),
                 },
             );
             if params.len() == 1 && params[0] == "x" {
                 ClassifiedPlot2D::ExplicitY {
                     func_name: Some(name),
-                    expr: body,
+                    expr: resolved_body,
+                    derived_note: None,
                 }
             } else {
                 ClassifiedPlot2D::Empty
@@ -105,22 +149,43 @@ pub fn classify_and_register_2d(
             rhs.collect_free_vars(&mut r_vars);
 
             if op == CompOp::Eq {
-                // `y = f(x)` when y is not on RHS
                 if lhs == Expr::Var("y".into()) && !r_vars.contains("y") {
+                    let expanded = expand_geogebra_expr_2d(&rhs, env);
                     return ClassifiedPlot2D::ExplicitY {
                         func_name: None,
-                        expr: rhs,
+                        expr: expanded,
+                        derived_note: None,
                     };
                 }
-                // `x = g(y)` when x is not on RHS
                 if lhs == Expr::Var("x".into()) && !r_vars.contains("x") {
                     return ClassifiedPlot2D::ExplicitX { expr: rhs };
                 }
-                // `r = f(theta)` polar curve
                 if lhs == Expr::Var("r".into()) && !r_vars.contains("r") && !r_vars.contains("x") {
                     return ClassifiedPlot2D::PolarR { expr: rhs };
                 }
-                // Parameter definition: `a = 2.5` (single var on LHS, no x/y/t/theta on RHS)
+                // Named Point or Vector: `A = (2, 3)` or `u = (3, -1)`
+                if let (Expr::Var(pname), Expr::Tuple(items)) = (&lhs, &rhs) {
+                    if items.len() == 2 {
+                        if let (Ok(px), Ok(py)) =
+                            (env.eval_real(&items[0]), env.eval_real(&items[1]))
+                        {
+                            env.points.insert(pname.clone(), vec![px, py]);
+                            let is_vec_default = pname
+                                .chars()
+                                .next()
+                                .map(|c| c.is_lowercase())
+                                .unwrap_or(false)
+                                || as_vector_hint;
+                            return ClassifiedPlot2D::PointOrVec {
+                                name: Some(pname.clone()),
+                                x: px,
+                                y: py,
+                                as_vector: is_vec_default,
+                            };
+                        }
+                    }
+                }
+                // Parameter definition: `a = 2.5`
                 if let Expr::Var(vname) = &lhs {
                     if vname != "x"
                         && vname != "y"
@@ -141,7 +206,6 @@ pub fn classify_and_register_2d(
                 }
             }
 
-            // General Implicit Equation or 2D Inequality (including `y < sin(x)` or `x^2 + y^2 <= 9`!)
             let diff_expr = Expr::Binary {
                 op: BinaryOp::Sub,
                 left: Box::new(lhs),
@@ -150,6 +214,11 @@ pub fn classify_and_register_2d(
             ClassifiedPlot2D::Implicit { diff_expr, op }
         }
         Statement::Expr(expr) => {
+            // Check GeoGebra 2D Commands first!
+            if let Some(cmd_plot) = try_classify_geogebra_command_2d(&expr, env, x_bounds) {
+                return cmd_plot;
+            }
+
             if let Expr::Tuple(items) = &expr {
                 if items.len() == 2 {
                     let mut vars = BTreeSet::new();
@@ -164,6 +233,7 @@ pub fn classify_and_register_2d(
                         (env.eval_real(&items[0]), env.eval_real(&items[1]))
                     {
                         return ClassifiedPlot2D::PointOrVec {
+                            name: None,
                             x: px,
                             y: py,
                             as_vector: as_vector_hint,
@@ -180,16 +250,349 @@ pub fn classify_and_register_2d(
             if vars.contains("y") && !vars.contains("x") {
                 return ClassifiedPlot2D::ExplicitX { expr };
             }
+            // Pure constant calculation inside Algebra row (e.g. `2 + 3 * sin(pi/4)`) -> show numeric value AND horizontal line or scalar readout!
+            if !vars.contains("x") && !vars.contains("y") && !vars.contains("t") {
+                if let Ok(val) = env.eval_real(&expr) {
+                    if val.is_finite() {
+                        return ClassifiedPlot2D::ScalarResult {
+                            text: format!("= {}", format_clean_f64(val)),
+                        };
+                    }
+                }
+            }
+
             ClassifiedPlot2D::ExplicitY {
                 func_name: None,
                 expr,
+                derived_note: None,
             }
         }
     }
 }
 
-/// Collects unknown parameter identifiers referenced in an expression (e.g. `a`, `k`, `m` in `a*sin(k*x)`),
-/// so the UI can offer 1-click Desmos-style "Slider hinzufügen" buttons!
+fn expand_geogebra_expr_2d(expr: &Expr, env: &EvalEnv) -> Expr {
+    if let Expr::Call { name, args } = expr {
+        let lname = name.to_ascii_lowercase();
+        match lname.as_str() {
+            "ableitung" | "derivative" | "diff" if !args.is_empty() && args.len() <= 2 => {
+                let target = env.resolve_func_expr(&args[0]);
+                let order = if args.len() == 2 {
+                    env.eval_real(&args[1]).ok().map(|v| v.round() as usize).unwrap_or(1)
+                } else {
+                    1
+                };
+                return differentiate_nth(&target, "x", order.clamp(1, 6));
+            }
+            "stammfunktion" if !args.is_empty() => {
+                let target = env.resolve_func_expr(&args[0]);
+                if let Some(anti) = integrate_symbolic(&target, "x") {
+                    return anti;
+                }
+            }
+            _ => {}
+        }
+    }
+    expr.clone()
+}
+
+fn try_classify_geogebra_command_2d(
+    expr: &Expr,
+    env: &EvalEnv,
+    x_bounds: (f64, f64),
+) -> Option<ClassifiedPlot2D> {
+    let Expr::Call { name, args } = expr else {
+        return None;
+    };
+    let lname = name.to_ascii_lowercase();
+    let (xmin, xmax) = (x_bounds.0.min(-20.0), x_bounds.1.max(20.0));
+
+    match lname.as_str() {
+        "ableitung" | "derivative" | "diff" if !args.is_empty() && args.len() <= 2 => {
+            let target = env.resolve_func_expr(&args[0]);
+            let order = if args.len() == 2 {
+                if let Expr::Var(_) = &args[1] {
+                    1
+                } else {
+                    env.eval_real(&args[1]).ok().map(|v| v.round() as usize).unwrap_or(1)
+                }
+            } else {
+                1
+            };
+            let d = differentiate_nth(&target, "x", order.clamp(1, 6));
+            let note = format!("f'(x) = {}", d);
+            Some(ClassifiedPlot2D::ExplicitY {
+                func_name: None,
+                expr: d,
+                derived_note: Some(note),
+            })
+        }
+        "stammfunktion" if !args.is_empty() => {
+            let target = env.resolve_func_expr(&args[0]);
+            if let Some(anti) = integrate_symbolic(&target, "x") {
+                let note = format!("F(x) = {}", anti);
+                Some(ClassifiedPlot2D::ExplicitY {
+                    func_name: None,
+                    expr: anti,
+                    derived_note: Some(note),
+                })
+            } else {
+                None
+            }
+        }
+        "integral" | "integrate" => {
+            if args.is_empty() {
+                return None;
+            }
+            let target = env.resolve_func_expr(&args[0]);
+            if args.len() == 1 {
+                if let Some(anti) = integrate_symbolic(&target, "x") {
+                    let note = format!("F(x) = {}", anti);
+                    return Some(ClassifiedPlot2D::ExplicitY {
+                        func_name: None,
+                        expr: anti,
+                        derived_note: Some(note),
+                    });
+                }
+            } else if args.len() == 3 {
+                let a = env.eval_real(&args[1]).ok()?;
+                let b = env.eval_real(&args[2]).ok()?;
+                let area = integrate_simpson(&target, "x", a, b, env).ok()?;
+                return Some(ClassifiedPlot2D::DefiniteIntegral {
+                    expr: target,
+                    a,
+                    b,
+                    area,
+                });
+            } else if args.len() >= 4 {
+                let a = env.eval_real(&args[2]).ok()?;
+                let b = env.eval_real(&args[3]).ok()?;
+                let area = integrate_simpson(&target, "x", a, b, env).ok()?;
+                return Some(ClassifiedPlot2D::DefiniteIntegral {
+                    expr: target,
+                    a,
+                    b,
+                    area,
+                });
+            }
+            None
+        }
+        "tangente" | "tangent" if args.len() == 2 => {
+            // Supports both `Tangente(x0, f)` and `Tangente(f, x0)`!
+            let (x0, target) = if let Ok(v) = env.eval_real(&args[0]) {
+                (v, env.resolve_func_expr(&args[1]))
+            } else {
+                let v = env.eval_real(&args[1]).ok()?;
+                (v, env.resolve_func_expr(&args[0]))
+            };
+            let d1 = differentiate_nth(&target, "x", 1);
+            let mut sub = env.clone();
+            sub.set_var("x", x0);
+            let y0 = sub.eval_real(&target).ok()?;
+            let m = sub.eval_real(&d1).ok()?;
+            let b = y0 - m * x0;
+            let sign = if b >= 0.0 { "+" } else { "−" };
+            let note = format!(
+                "y = {}·x {} {}",
+                format_clean_f64(m),
+                sign,
+                format_clean_f64(b.abs())
+            );
+            let line_expr = Expr::Binary {
+                op: BinaryOp::Add,
+                left: Box::new(Expr::Binary {
+                    op: BinaryOp::Mul,
+                    left: Box::new(Expr::Number(m)),
+                    right: Box::new(Expr::Var("x".into())),
+                }),
+                right: Box::new(Expr::Number(b)),
+            };
+            Some(ClassifiedPlot2D::ExplicitY {
+                func_name: None,
+                expr: line_expr,
+                derived_note: Some(note),
+            })
+        }
+        "taylorpolynom" | "taylor" if !args.is_empty() => {
+            let target = env.resolve_func_expr(&args[0]);
+            let (x0, deg) = if args.len() == 3 {
+                (
+                    env.eval_real(&args[1]).unwrap_or(0.0),
+                    env.eval_real(&args[2]).unwrap_or(5.0).clamp(1.0, 9.0) as usize,
+                )
+            } else {
+                (
+                    args.get(2).and_then(|a| env.eval_real(a).ok()).unwrap_or(0.0),
+                    args.get(3).and_then(|a| env.eval_real(a).ok()).unwrap_or(5.0).clamp(1.0, 9.0)
+                        as usize,
+                )
+            };
+            let poly = taylor_series(&target, "x", x0, deg, env).ok()?;
+            let note = format!("T_{}(x) = {}", deg, poly);
+            Some(ClassifiedPlot2D::ExplicitY {
+                func_name: None,
+                expr: poly,
+                derived_note: Some(note),
+            })
+        }
+        "nullstelle" | "roots" if !args.is_empty() => {
+            let target = env.resolve_func_expr(&args[0]);
+            let rs = solve_real_roots(&target, "x", xmin, xmax, env);
+            let pts: Vec<(String, f64, f64)> = rs
+                .iter()
+                .enumerate()
+                .map(|(k, &rx)| (format!("N{}", k + 1), rx, 0.0))
+                .collect();
+            let summary = if pts.is_empty() {
+                "Keine Nullstellen im Bereich".into()
+            } else {
+                pts.iter()
+                    .map(|(n, x, _)| format!("{}({}, 0)", n, format_clean_f64(*x)))
+                    .collect::<Vec<_>>()
+                    .join(" , ")
+            };
+            Some(ClassifiedPlot2D::PointList {
+                summary,
+                points: pts,
+            })
+        }
+        "extremum" if !args.is_empty() => {
+            let target = env.resolve_func_expr(&args[0]);
+            let d1 = differentiate_nth(&target, "x", 1);
+            let d2 = differentiate_nth(&target, "x", 2);
+            let crit = solve_real_roots(&d1, "x", xmin, xmax, env);
+            let mut sub = env.clone();
+            let mut pts = Vec::new();
+            for cx in crit {
+                sub.set_var("x", cx);
+                let y = sub.eval_real(&target).unwrap_or(f64::NAN);
+                let c2 = sub.eval_real(&d2).unwrap_or(0.0);
+                if y.is_finite() && c2.abs() > 1e-6 {
+                    let prefix = if c2 < 0.0 { "HP" } else { "TP" };
+                    pts.push((format!("{}{}", prefix, pts.len() + 1), cx, y));
+                }
+            }
+            let summary = if pts.is_empty() {
+                "Keine Extrema im Bereich".into()
+            } else {
+                pts.iter()
+                    .map(|(n, x, y)| {
+                        format!("{}({}, {})", n, format_clean_f64(*x), format_clean_f64(*y))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" , ")
+            };
+            Some(ClassifiedPlot2D::PointList {
+                summary,
+                points: pts,
+            })
+        }
+        "wendepunkt" | "inflectionpoint" if !args.is_empty() => {
+            let target = env.resolve_func_expr(&args[0]);
+            let d2 = differentiate_nth(&target, "x", 2);
+            let d3 = differentiate_nth(&target, "x", 3);
+            let cand = solve_real_roots(&d2, "x", xmin, xmax, env);
+            let mut sub = env.clone();
+            let mut pts = Vec::new();
+            for wx in cand {
+                sub.set_var("x", wx);
+                let y = sub.eval_real(&target).unwrap_or(f64::NAN);
+                let c3 = sub.eval_real(&d3).unwrap_or(0.0);
+                if y.is_finite() && c3.abs() > 1e-6 {
+                    pts.push((format!("W{}", pts.len() + 1), wx, y));
+                }
+            }
+            let summary = if pts.is_empty() {
+                "Keine Wendepunkte im Bereich".into()
+            } else {
+                pts.iter()
+                    .map(|(n, x, y)| {
+                        format!("{}({}, {})", n, format_clean_f64(*x), format_clean_f64(*y))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" , ")
+            };
+            Some(ClassifiedPlot2D::PointList {
+                summary,
+                points: pts,
+            })
+        }
+        "schnittpunkt" | "intersect" if args.len() >= 2 => {
+            let f1 = env.resolve_func_expr(&args[0]);
+            let f2 = env.resolve_func_expr(&args[1]);
+            let diff = Expr::Binary {
+                op: BinaryOp::Sub,
+                left: Box::new(f1.clone()),
+                right: Box::new(f2),
+            };
+            let xs = solve_real_roots(&diff, "x", xmin, xmax, env);
+            let mut sub = env.clone();
+            let mut pts = Vec::new();
+            for sx in xs {
+                sub.set_var("x", sx);
+                if let Ok(sy) = sub.eval_real(&f1) {
+                    if sy.is_finite() {
+                        pts.push((format!("S{}", pts.len() + 1), sx, sy));
+                    }
+                }
+            }
+            let summary = if pts.is_empty() {
+                "Keine Schnittpunkte im Bereich".into()
+            } else {
+                pts.iter()
+                    .map(|(n, x, y)| {
+                        format!("{}({}, {})", n, format_clean_f64(*x), format_clean_f64(*y))
+                    })
+                    .collect::<Vec<_>>()
+                    .join(" , ")
+            };
+            Some(ClassifiedPlot2D::PointList {
+                summary,
+                points: pts,
+            })
+        }
+        "kreis" | "circle" if args.len() == 2 => {
+            let center = env.resolve_point(&args[0])?;
+            if center.len() >= 2 {
+                let r = env.eval_real(&args[1]).ok()?;
+                let dx = Expr::Binary {
+                    op: BinaryOp::Sub,
+                    left: Box::new(Expr::Var("x".into())),
+                    right: Box::new(Expr::Number(center[0])),
+                };
+                let dy = Expr::Binary {
+                    op: BinaryOp::Sub,
+                    left: Box::new(Expr::Var("y".into())),
+                    right: Box::new(Expr::Number(center[1])),
+                };
+                let lhs = Expr::Binary {
+                    op: BinaryOp::Add,
+                    left: Box::new(Expr::Binary {
+                        op: BinaryOp::Pow,
+                        left: Box::new(dx),
+                        right: Box::new(Expr::Number(2.0)),
+                    }),
+                    right: Box::new(Expr::Binary {
+                        op: BinaryOp::Pow,
+                        left: Box::new(dy),
+                        right: Box::new(Expr::Number(2.0)),
+                    }),
+                };
+                let diff_expr = Expr::Binary {
+                    op: BinaryOp::Sub,
+                    left: Box::new(lhs),
+                    right: Box::new(Expr::Number(r * r)),
+                };
+                return Some(ClassifiedPlot2D::Implicit {
+                    diff_expr,
+                    op: CompOp::Eq,
+                });
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
 pub fn detect_unbound_sliders(raw: &str, env: &EvalEnv) -> Vec<String> {
     let Ok(stmt) = parse_statement(raw.trim()) else {
         return Vec::new();
@@ -214,10 +617,54 @@ pub fn detect_unbound_sliders(raw: &str, env: &EvalEnv) -> Vec<String> {
             !matches!(v.as_str(), "x" | "y" | "z" | "t" | "r" | "theta" | "ans")
                 && !env.vars.contains_key(v)
                 && !env.funcs.contains_key(v)
+                && !env.points.contains_key(v)
         })
         .collect()
 }
 
+fn paint_styled_polyline(
+    painter: &Painter,
+    pts: Vec<Pos2>,
+    color: Color32,
+    width: f32,
+    style: LineStyle2D,
+) {
+    if pts.len() < 2 {
+        return;
+    }
+    match style {
+        LineStyle2D::Solid => {
+            painter.add(Shape::line(pts, Stroke::new(width, color)));
+        }
+        LineStyle2D::Dashed => {
+            let stroke = Stroke::new(width, color);
+            let mut acc = 0.0_f32;
+            let period = 13.0_f32;
+            let on_len = 7.5_f32;
+            for seg in pts.windows(2) {
+                let d = seg[0].distance(seg[1]);
+                if (acc % period) < on_len {
+                    painter.line_segment([seg[0], seg[1]], stroke);
+                }
+                acc += d;
+            }
+        }
+        LineStyle2D::Dotted => {
+            let mut acc = 0.0_f32;
+            let spacing = 6.5_f32;
+            for seg in pts.windows(2) {
+                let d = seg[0].distance(seg[1]);
+                if acc >= spacing {
+                    painter.circle_filled(seg[0], width * 0.62, color);
+                    acc = 0.0;
+                }
+                acc += d;
+            }
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn draw_explicit_y(
     painter: &Painter,
     rect: Rect,
@@ -226,10 +673,11 @@ pub fn draw_explicit_y(
     env: &EvalEnv,
     color: Color32,
     width: f32,
+    style: LineStyle2D,
     collect_special: bool,
 ) -> Vec<SpecialPoint> {
     let mut sub = env.clone();
-    let samples = (rect.width().round() as usize).clamp(300, 1100);
+    let samples = (rect.width().round() as usize).clamp(360, 1200);
     let (x_min, x_max, y_min, y_max) = cam.world_bounds(rect);
     let dx = (x_max - x_min) / (samples as f64);
     let y_span = (y_max - y_min).max(1e-6);
@@ -248,37 +696,35 @@ pub fn draw_explicit_y(
 
         if wy.is_finite() {
             let screen_pt = cam.world_to_screen(rect, wx, wy);
-            // Discontinuity / vertical asymptote guard
             let jump_too_steep = prev_y.is_finite()
                 && (wy - prev_y).abs() > y_span * 1.4
                 && (wy - prev_y).signum() != 0.0;
 
             if jump_too_steep {
-                if current_strip.len() >= 2 {
-                    painter.add(Shape::line(
-                        std::mem::take(&mut current_strip),
-                        Stroke::new(width, color),
-                    ));
-                } else {
-                    current_strip.clear();
-                }
-            }
-            if screen_pt.y > rect.top() - 2000.0 && screen_pt.y < rect.bottom() + 2000.0 {
-                current_strip.push(screen_pt);
-            } else if current_strip.len() >= 2 {
-                painter.add(Shape::line(
+                paint_styled_polyline(
+                    painter,
                     std::mem::take(&mut current_strip),
-                    Stroke::new(width, color),
-                ));
+                    color,
+                    width,
+                    style,
+                );
+            }
+            if screen_pt.y > rect.top() - 2200.0 && screen_pt.y < rect.bottom() + 2200.0 {
+                current_strip.push(screen_pt);
             } else {
-                current_strip.clear();
+                paint_styled_polyline(
+                    painter,
+                    std::mem::take(&mut current_strip),
+                    color,
+                    width,
+                    style,
+                );
             }
 
             if collect_special && prev_y.is_finite() && !jump_too_steep {
-                // Root crossing
                 if prev_y * wy <= 0.0 && (wy - prev_y).abs() < y_span {
                     if let Some(rx) = refine_bisect_1d(expr, prev_x, wx, &mut sub) {
-                        if specials.len() < 40 {
+                        if specials.len() < 48 {
                             specials.push(SpecialPoint {
                                 x: rx,
                                 y: 0.0,
@@ -288,7 +734,6 @@ pub fn draw_explicit_y(
                         }
                     }
                 }
-                // Local extremum check
                 if prev_prev_y.is_finite() {
                     let d1 = prev_y - prev_prev_y;
                     let d2 = wy - prev_y;
@@ -297,7 +742,7 @@ pub fn draw_explicit_y(
                         let ex = refine_extremum_1d(expr, prev_x - dx, wx, is_max, &mut sub);
                         sub.set_var("x", ex);
                         if let Ok(ey) = sub.eval_real(expr) {
-                            if ey.is_finite() && specials.len() < 40 {
+                            if ey.is_finite() && specials.len() < 48 {
                                 specials.push(SpecialPoint {
                                     x: ex,
                                     y: ey,
@@ -309,13 +754,14 @@ pub fn draw_explicit_y(
                     }
                 }
             }
-        } else if current_strip.len() >= 2 {
-            painter.add(Shape::line(
-                std::mem::take(&mut current_strip),
-                Stroke::new(width, color),
-            ));
         } else {
-            current_strip.clear();
+            paint_styled_polyline(
+                painter,
+                std::mem::take(&mut current_strip),
+                color,
+                width,
+                style,
+            );
         }
 
         prev_prev_y = prev_y;
@@ -323,11 +769,8 @@ pub fn draw_explicit_y(
         prev_y = wy;
     }
 
-    if current_strip.len() >= 2 {
-        painter.add(Shape::line(current_strip, Stroke::new(width, color)));
-    }
+    paint_styled_polyline(painter, current_strip, color, width, style);
 
-    // Y-intercept check
     if collect_special && x_min <= 0.0 && x_max >= 0.0 {
         sub.set_var("x", 0.0);
         if let Ok(y0) = sub.eval_real(expr) {
@@ -338,6 +781,44 @@ pub fn draw_explicit_y(
                     kind: SpecialPointKind::YIntercept,
                     color,
                 });
+            }
+        }
+    }
+
+    // Also detect inflection points (Wendepunkte f''(x) = 0) symbolically when collecting special points!
+    if collect_special {
+        let d2 = differentiate_nth(expr, "x", 2);
+        if d2 != Expr::Number(0.0) {
+            let d3 = differentiate_nth(expr, "x", 3);
+            let mut prev_d2 = f64::NAN;
+            let mut prev_wx = x_min;
+            let step_w = (x_max - x_min) / 180.0;
+            for k in 0..=180 {
+                let wx = x_min + (k as f64) * step_w;
+                sub.set_var("x", wx);
+                let v2 = sub.eval_real(&d2).unwrap_or(f64::NAN);
+                if prev_d2.is_finite() && v2.is_finite() && prev_d2 * v2 <= 0.0 {
+                    if let Some(ix) = refine_bisect_1d(&d2, prev_wx, wx, &mut sub) {
+                        sub.set_var("x", ix);
+                        let v3 = sub.eval_real(&d3).unwrap_or(0.0);
+                        let iy = sub.eval_real(expr).unwrap_or(f64::NAN);
+                        if v3.abs() > 1e-5
+                            && iy.is_finite()
+                            && iy >= y_min
+                            && iy <= y_max
+                            && specials.len() < 56
+                        {
+                            specials.push(SpecialPoint {
+                                x: ix,
+                                y: iy,
+                                kind: SpecialPointKind::Inflection,
+                                color,
+                            });
+                        }
+                    }
+                }
+                prev_wx = wx;
+                prev_d2 = v2;
             }
         }
     }
@@ -353,9 +834,10 @@ pub fn draw_explicit_x(
     env: &EvalEnv,
     color: Color32,
     width: f32,
+    style: LineStyle2D,
 ) {
     let mut sub = env.clone();
-    let samples = (rect.height().round() as usize).clamp(250, 900);
+    let samples = (rect.height().round() as usize).clamp(300, 950);
     let (x_min, x_max, y_min, y_max) = cam.world_bounds(rect);
     let dy = (y_max - y_min) / (samples as f64);
     let x_span = (x_max - x_min).max(1e-6);
@@ -368,29 +850,15 @@ pub fn draw_explicit_x(
         let wx = sub.eval_real(expr).unwrap_or(f64::NAN);
         if wx.is_finite() {
             if prev_x.is_finite() && (wx - prev_x).abs() > x_span * 1.4 {
-                if strip.len() >= 2 {
-                    painter.add(Shape::line(
-                        std::mem::take(&mut strip),
-                        Stroke::new(width, color),
-                    ));
-                } else {
-                    strip.clear();
-                }
+                paint_styled_polyline(painter, std::mem::take(&mut strip), color, width, style);
             }
             strip.push(cam.world_to_screen(rect, wx, wy));
-        } else if strip.len() >= 2 {
-            painter.add(Shape::line(
-                std::mem::take(&mut strip),
-                Stroke::new(width, color),
-            ));
         } else {
-            strip.clear();
+            paint_styled_polyline(painter, std::mem::take(&mut strip), color, width, style);
         }
         prev_x = wx;
     }
-    if strip.len() >= 2 {
-        painter.add(Shape::line(strip, Stroke::new(width, color)));
-    }
+    paint_styled_polyline(painter, strip, color, width, style);
 }
 
 pub fn draw_polar(
@@ -401,6 +869,7 @@ pub fn draw_polar(
     env: &EvalEnv,
     color: Color32,
     width: f32,
+    style: LineStyle2D,
 ) {
     let mut sub = env.clone();
     let samples = 1000usize;
@@ -412,18 +881,11 @@ pub fn draw_polar(
         let r = sub.eval_real(expr).unwrap_or(f64::NAN);
         if r.is_finite() {
             strip.push(cam.world_to_screen(rect, r * th.cos(), r * th.sin()));
-        } else if strip.len() >= 2 {
-            painter.add(Shape::line(
-                std::mem::take(&mut strip),
-                Stroke::new(width, color),
-            ));
         } else {
-            strip.clear();
+            paint_styled_polyline(painter, std::mem::take(&mut strip), color, width, style);
         }
     }
-    if strip.len() >= 2 {
-        painter.add(Shape::line(strip, Stroke::new(width, color)));
-    }
+    paint_styled_polyline(painter, strip, color, width, style);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -438,9 +900,10 @@ pub fn draw_parametric_2d(
     env: &EvalEnv,
     color: Color32,
     width: f32,
+    style: LineStyle2D,
 ) {
     let mut sub = env.clone();
-    let samples = 900usize;
+    let samples = 950usize;
     let mut strip = Vec::with_capacity(samples);
     for i in 0..=samples {
         let t = t_min + (t_max - t_min) * (i as f64) / (samples as f64);
@@ -449,21 +912,13 @@ pub fn draw_parametric_2d(
         let wy = sub.eval_real(y_expr).unwrap_or(f64::NAN);
         if wx.is_finite() && wy.is_finite() {
             strip.push(cam.world_to_screen(rect, wx, wy));
-        } else if strip.len() >= 2 {
-            painter.add(Shape::line(
-                std::mem::take(&mut strip),
-                Stroke::new(width, color),
-            ));
         } else {
-            strip.clear();
+            paint_styled_polyline(painter, std::mem::take(&mut strip), color, width, style);
         }
     }
-    if strip.len() >= 2 {
-        painter.add(Shape::line(strip, Stroke::new(width, color)));
-    }
+    paint_styled_polyline(painter, strip, color, width, style);
 }
 
-/// Linearly-interpolated Marching Squares renderer for implicit equations (`F(x,y)=0`) and 2D inequalities!
 pub fn draw_implicit_or_inequality(
     painter: &Painter,
     rect: Rect,
@@ -475,8 +930,8 @@ pub fn draw_implicit_or_inequality(
     width: f32,
 ) {
     let mut sub = env.clone();
-    let nx = 108usize;
-    let ny = 78usize;
+    let nx = 148usize;
+    let ny = 108usize;
     let (x_min, x_max, y_min, y_max) = cam.world_bounds(rect);
     let dx = (x_max - x_min) / (nx as f64);
     let dy = (y_max - y_min) / (ny as f64);
@@ -492,9 +947,8 @@ pub fn draw_implicit_or_inequality(
         }
     }
 
-    // 1. Shade inequality interior cells if `<, <=, >, >=`
     if op != CompOp::Eq {
-        let fill = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 44);
+        let fill = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 40);
         for iy in 0..ny {
             for ix in 0..nx {
                 let v00 = grid[iy * (nx + 1) + ix];
@@ -527,7 +981,6 @@ pub fn draw_implicit_or_inequality(
         }
     }
 
-    // 2. Marching squares zero-contour segments
     let dashed = matches!(op, CompOp::Lt | CompOp::Gt);
     let stroke = Stroke::new(width, color);
 
@@ -623,7 +1076,7 @@ pub fn draw_2d_vector_or_point(
     let tip = cam.world_to_screen(rect, wx, wy);
     if as_vector {
         let orig = cam.world_to_screen(rect, 0.0, 0.0);
-        draw_2d_arrow(painter, orig, tip, color, 2.6);
+        draw_2d_arrow(painter, orig, tip, color, 2.4);
         painter.text(
             Pos2::new(tip.x + 8.0, tip.y - 8.0),
             egui::Align2::LEFT_BOTTOM,
@@ -633,17 +1086,22 @@ pub fn draw_2d_vector_or_point(
                 format_clean_f64(wx),
                 format_clean_f64(wy)
             ),
-            FontId::monospace(11.5),
+            FontId::proportional(12.0),
             color,
         );
     } else {
         painter.circle_filled(tip, 5.0, color);
         painter.circle_stroke(tip, 5.0, Stroke::new(1.5, Color32::WHITE));
+        let txt = if label.is_empty() {
+            format!("({}, {})", format_clean_f64(wx), format_clean_f64(wy))
+        } else {
+            format!("{} = ({}, {})", label, format_clean_f64(wx), format_clean_f64(wy))
+        };
         painter.text(
             Pos2::new(tip.x + 7.0, tip.y - 7.0),
             egui::Align2::LEFT_BOTTOM,
-            format!("({}, {})", format_clean_f64(wx), format_clean_f64(wy)),
-            FontId::monospace(11.5),
+            txt,
+            FontId::proportional(12.0),
             color,
         );
     }
@@ -657,17 +1115,18 @@ pub fn draw_2d_arrow(painter: &Painter, from: Pos2, to: Pos2, color: Color32, wi
         let u = dir / len;
         let n = egui::vec2(-u.y, u.x);
         let head_len = 11.0_f32.min(len * 0.38);
-        let head_w = 5.2_f32;
+        let head_w = 5.0_f32;
         let base = to - u * head_len;
-        painter.add(Shape::convex_polygon(
-            vec![to, base + n * head_w, base - n * head_w],
-            color,
-            Stroke::NONE,
-        ));
+        let cross = u.x * n.y - u.y * n.x;
+        let pts = if cross > 0.0 {
+            vec![to, base + n * head_w, base - n * head_w]
+        } else {
+            vec![to, base - n * head_w, base + n * head_w]
+        };
+        painter.add(Shape::convex_polygon(pts, color, Stroke::NONE));
     }
 }
 
-/// Shades definite integral area `∫_a^b f(x) dx` directly on the 2D graph!
 #[allow(clippy::too_many_arguments)]
 pub fn draw_integral_shade(
     painter: &Painter,
@@ -684,10 +1143,11 @@ pub fn draw_integral_shade(
         return;
     }
     let mut sub = env.clone();
-    let steps = 160usize;
-    let fill = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 56);
+    let steps = 180usize;
+    let fill = Color32::from_rgba_unmultiplied(color.r(), color.g(), color.b(), 52);
     let dx = (hi - lo) / (steps as f64);
 
+    let mut top_curve = Vec::with_capacity(steps + 1);
     for i in 0..steps {
         let x0 = lo + (i as f64) * dx;
         let x1 = x0 + dx;
@@ -700,16 +1160,24 @@ pub fn draw_integral_shade(
             let p1 = cam.world_to_screen(rect, x0, y0);
             let p2 = cam.world_to_screen(rect, x1, y1);
             let p3 = cam.world_to_screen(rect, x1, 0.0);
-            painter.add(Shape::convex_polygon(
-                vec![p0, p1, p2, p3],
-                fill,
-                Stroke::NONE,
-            ));
+            let cross = (p1.x - p0.x) * (p2.y - p0.y) - (p1.y - p0.y) * (p2.x - p0.x);
+            let quad = if cross >= 0.0 {
+                vec![p0, p1, p2, p3]
+            } else {
+                vec![p0, p3, p2, p1]
+            };
+            painter.add(Shape::convex_polygon(quad, fill, Stroke::NONE));
+            if top_curve.is_empty() {
+                top_curve.push(p1);
+            }
+            top_curve.push(p2);
         }
+    }
+    if top_curve.len() >= 2 {
+        painter.add(Shape::line(top_curve, Stroke::new(2.2, color)));
     }
 }
 
-/// Computes intersections between pairs of visible explicit `y = f(x)` curves.
 pub fn find_curve_intersections(
     curves: &[(Expr, Color32)],
     x_min: f64,
@@ -721,7 +1189,7 @@ pub fn find_curve_intersections(
         return out;
     }
     let mut sub = env.clone();
-    let samples = 300usize;
+    let samples = 320usize;
     let dx = (x_max - x_min) / (samples as f64);
 
     for i in 0..curves.len() {
@@ -750,7 +1218,7 @@ pub fn find_curve_intersections(
                                     x: ix,
                                     y: 0.5 * (y1 + y2),
                                     kind: SpecialPointKind::Intersection,
-                                    color: Color32::from_rgb(245, 183, 49),
+                                    color: Color32::from_rgb(148, 163, 184),
                                 });
                             }
                         }

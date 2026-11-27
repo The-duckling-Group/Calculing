@@ -1,9 +1,12 @@
 use crate::keypad::KeypadAction;
-use crate::theme::{card_frame, ACCENT_CORAL, ACCENT_GOLD, ACCENT_SKY, ACCENT_TEAL};
+use crate::theme::{
+    accent_fill, accent_primary, card_frame, section_heading, text_muted, text_primary,
+};
 use calculing_core::ast::format_clean_f64;
 use calculing_core::eval::{AngleUnit, CasOutput, EvalEnv};
 use egui::{
-    Button, CentralPanel, Color32, FontId, Key, Panel, RichText, ScrollArea, TextEdit, Ui,
+    Align, Button, CentralPanel, Color32, FontId, Key, Layout, Panel, RichText, ScrollArea,
+    TextEdit, Ui,
 };
 use serde::{Deserialize, Serialize};
 
@@ -13,42 +16,13 @@ pub struct CasEntry {
     pub result: Result<CasOutput, String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct CasSciState {
     pub current_input: String,
     pub history: Vec<CasEntry>,
 }
 
-impl Default for CasSciState {
-    fn default() -> Self {
-        Self {
-            current_input: String::new(),
-            history: Vec::new(),
-        }
-    }
-}
-
 impl CasSciState {
-    pub fn seed_welcome_examples(&mut self, env: &mut EvalEnv) {
-        if !self.history.is_empty() {
-            return;
-        }
-        for sample in [
-            "diff(x^3 * sin(x), x)",
-            "integrate(sin(x), x, 0, π)",
-            "solve(x^3 - 6x^2 + 11x - 6 = 0, x)",
-            "taylor(cos(x), x, 0, 6)",
-            "sqrt(-25) + (2 + 3i) * (1 - i)",
-            "factor(2026 * 36)",
-        ] {
-            let res = env.execute_interactive(sample);
-            self.history.push(CasEntry {
-                input: sample.into(),
-                result: res,
-            });
-        }
-    }
-
     pub fn submit_current(&mut self, env: &mut EvalEnv) {
         let trimmed = self.current_input.trim().to_string();
         if trimmed.is_empty() {
@@ -74,83 +48,72 @@ impl CasSciState {
         }
     }
 
-    /// Returns an optional expression string if the user clicked "In 2D plotten".
     pub fn ui(&mut self, ui: &mut Ui, env: &mut EvalEnv, dark_mode: bool) -> Option<String> {
         let mut send_to_graph2d: Option<String> = None;
 
-        // Right Inspector Sidebar: Angle Unit, Stored Variables, Custom Functions & Quick CAS Templates
-        Panel::right("cas_inspector")
-            .default_size(310.0)
+        // Right CAS Inspector: Commands & Active Definitions
+        Panel::right("cas_studio_inspector")
+            .default_size(300.0)
             .min_size(240.0)
-            .max_size(420.0)
+            .max_size(400.0)
             .show(ui, |ui| {
                 ui.add_space(4.0);
                 card_frame(dark_mode).show(ui, |ui| {
+                    ui.label(section_heading("WINKELMASS", dark_mode));
                     ui.horizontal(|ui| {
-                        ui.label(RichText::new("Winkelmaß:").strong());
-                        ui.selectable_value(&mut env.angle_unit, AngleUnit::Radians, "RAD (Bogen)");
-                        ui.selectable_value(&mut env.angle_unit, AngleUnit::Degrees, "DEG (Grad °)");
+                        ui.selectable_value(&mut env.angle_unit, AngleUnit::Radians, "RAD");
+                        ui.selectable_value(&mut env.angle_unit, AngleUnit::Degrees, "DEG");
+                        ui.selectable_value(&mut env.angle_unit, AngleUnit::Gradians, "GON");
                     });
-                    ui.small("Tipp: 45° funktioniert dank °-Operator auch im RAD-Modus!");
                 });
 
                 ui.add_space(6.0);
                 card_frame(dark_mode).show(ui, |ui| {
-                    ui.label(
-                        RichText::new("Symbolische CAS-Befehle")
-                            .strong()
-                            .color(ACCENT_GOLD),
-                    );
-                    let templates: &[(&str, &str)] = &[
-                        ("Ableitung d/dx", "diff(x^4 - 3x^2 + cos(2x), x)"),
-                        ("2. Ableitung d²/dx²", "diff(exp(-x^2), x, 2)"),
-                        ("Bestimmtes Integral ∫", "integrate(x^2 * exp(-x), x, 0, 5)"),
-                        ("Gleichung lösen", "solve(x^2 - 4x - 5 = 0, x)"),
-                        ("Taylor-Entwicklung", "taylor(sin(x), x, 0, 7)"),
-                        ("Grenzwert lim", "limit((1 - cos(x))/x^2, x, 0)"),
-                        ("Endliche Summe ∑", "sum(1/k^2, k, 1, 1000)"),
-                        ("Primfaktorzerlegung", "factor(360360)"),
-                        ("Exakter Bruch / π", "frac(0.875)"),
+                    ui.label(section_heading("CAS-BEFEHLE EINFÜGEN", dark_mode));
+                    let cmds: &[(&str, &str)] = &[
+                        ("Ableitung d/dx", "Ableitung("),
+                        ("n-te Ableitung", "Ableitung( , x, 2)"),
+                        ("Stammfunktion ∫", "Stammfunktion("),
+                        ("Bestimmtes Integral", "Integral( , 0, 1)"),
+                        ("Gleichung lösen", "solve("),
+                        ("Extrema bestimmen", "Extremum("),
+                        ("Wendepunkte bestimmen", "Wendepunkt("),
+                        ("Taylorpolynom", "Taylorpolynom( , 0, 5)"),
+                        ("Grenzwert lim", "Grenzwert( , 0)"),
+                        ("Primfaktorzerlegung", "factor("),
+                        ("Exakter Bruch", "frac("),
                     ];
-                    for &(label, tpl) in templates {
+                    for &(label, snippet) in cmds {
                         if ui
-                            .add_sized(
-                                [ui.available_width(), 25.0],
-                                Button::new(RichText::new(label).size(12.5)),
-                            )
-                            .on_hover_text(tpl)
+                            .add_sized([ui.available_width(), 25.0], Button::new(label))
                             .clicked()
                         {
-                            self.current_input = tpl.into();
+                            self.current_input = snippet.into();
                         }
                     }
                 });
 
                 ui.add_space(6.0);
                 card_frame(dark_mode).show(ui, |ui| {
-                    ui.label(
-                        RichText::new("Speicher & Funktionen")
-                            .strong()
-                            .color(ACCENT_TEAL),
-                    );
-                    ui.monospace(format!("ans = {}", env.ans.format_pretty()));
-                    ScrollArea::vertical().max_height(190.0).show(ui, |ui| {
+                    ui.label(section_heading("DEFINIERTE VARIABLEN & FUNKTIONEN", dark_mode));
+                    ScrollArea::vertical().max_height(200.0).show(ui, |ui| {
                         let mut keys: Vec<&String> = env
                             .vars
                             .keys()
-                            .filter(|k| {
-                                !calculing_core::ast::is_builtin_constant(k)
-                            })
+                            .filter(|k| !calculing_core::ast::is_builtin_constant(k))
                             .collect();
                         keys.sort();
+                        if keys.is_empty() && env.funcs.is_empty() {
+                            ui.small("Keine benutzerdefinierten Symbole");
+                        }
                         for k in keys {
                             if let Some(val) = env.vars.get(k) {
-                                ui.monospace(format!("{} = {}", k, format_clean_f64(*val)));
+                                ui.monospace(format!("{} := {}", k, format_clean_f64(*val)));
                             }
                         }
                         for (fname, uf) in &env.funcs {
                             ui.monospace(format!(
-                                "{}({}) = {}",
+                                "{}({}) := {}",
                                 fname,
                                 uf.params.join(", "),
                                 uf.body
@@ -160,19 +123,20 @@ impl CasSciState {
                 });
             });
 
-        // Main CAS Notebook History & Live Expression Input Bar
+        // Main CAS Cell Worksheet (Starts clean!)
         CentralPanel::default().show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.heading("Wissenschaftlicher & Symbolischer CAS-Rechner");
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if ui.small_button("Verlauf leeren").clicked() {
+                ui.label(RichText::new("CAS — Computer-Algebra-System").strong().size(15.5));
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if !self.history.is_empty() && ui.small_button("Arbeitsblatt leeren").clicked()
+                    {
                         self.history.clear();
                     }
                 });
             });
             ui.separator();
 
-            let bottom_reserve = 88.0;
+            let bottom_reserve = 82.0;
             let hist_height = (ui.available_height() - bottom_reserve).max(120.0);
 
             ScrollArea::vertical()
@@ -180,63 +144,66 @@ impl CasSciState {
                 .stick_to_bottom(true)
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
+                    if self.history.is_empty() {
+                        ui.add_space(28.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(
+                                RichText::new("Leeres CAS-Arbeitsblatt — gib unten eine Gleichung, Funktion oder symbolische Operation ein.")
+                                    .size(13.0)
+                                    .color(text_muted(dark_mode)),
+                            );
+                        });
+                    }
+
                     for (idx, item) in self.history.iter().enumerate() {
                         card_frame(dark_mode).show(ui, |ui| {
                             ui.horizontal(|ui| {
-                                ui.colored_label(
-                                    ACCENT_SKY,
-                                    RichText::new(format!("[{}]", idx + 1)).monospace().size(12.0),
+                                ui.label(
+                                    RichText::new(format!("#{}", idx + 1))
+                                        .monospace()
+                                        .size(12.0)
+                                        .color(text_muted(dark_mode)),
                                 );
                                 if ui
-                                    .link(RichText::new(&item.input).monospace().size(14.0))
-                                    .on_hover_text("Klicken, um Eingabe zu übernehmen")
+                                    .link(RichText::new(&item.input).monospace().size(13.8))
                                     .clicked()
                                 {
                                     self.current_input = item.input.clone();
                                 }
-                                ui.with_layout(
-                                    egui::Layout::right_to_left(egui::Align::Center),
-                                    |ui| {
-                                        if ui
-                                            .small_button("-> 2D-Plot")
-                                            .on_hover_text("Im 2D-Grafikrechner zeichnen")
-                                            .clicked()
-                                        {
-                                            send_to_graph2d = Some(item.input.clone());
-                                        }
-                                    },
-                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    if ui.small_button("In 2D plotten").clicked() {
+                                        send_to_graph2d = Some(item.input.clone());
+                                    }
+                                });
                             });
 
                             match &item.result {
                                 Ok(out) => {
                                     ui.horizontal_wrapped(|ui| {
                                         ui.label(
-                                            RichText::new(format!("=  {}", out.primary))
+                                            RichText::new(format!("→  {}", out.primary))
                                                 .monospace()
                                                 .strong()
-                                                .size(16.5)
-                                                .color(ACCENT_GOLD),
+                                                .size(15.5)
+                                                .color(text_primary(dark_mode)),
                                         );
-                                        if ui
-                                            .small_button("Kopieren")
-                                            .on_hover_text("Ergebnis in Zwischenablage kopieren")
-                                            .clicked()
-                                        {
+                                        if ui.small_button("Kopieren").clicked() {
                                             ui.ctx().copy_text(out.primary.clone());
                                         }
                                     });
                                     if let Some(sec) = &out.secondary {
-                                        ui.colored_label(
-                                            ACCENT_TEAL,
-                                            RichText::new(sec).monospace().size(12.0),
+                                        ui.label(
+                                            RichText::new(sec)
+                                                .monospace()
+                                                .size(11.5)
+                                                .color(accent_primary(dark_mode)),
                                         );
                                     }
                                 }
                                 Err(err) => {
                                     ui.colored_label(
-                                        ACCENT_CORAL,
-                                        RichText::new(format!("! {}", err)).size(13.0),
+                                        Color32::from_rgb(239, 68, 68),
+                                        RichText::new(err).size(12.5),
                                     );
                                 }
                             }
@@ -247,50 +214,34 @@ impl CasSciState {
 
             ui.separator();
 
-            // Live instant evaluation preview before hitting Enter!
             if !self.current_input.trim().is_empty() {
                 let mut preview_env = env.clone();
                 if let Ok(prev) = preview_env.execute_interactive(&self.current_input) {
                     ui.horizontal(|ui| {
-                        ui.small("Live-Vorschau:");
-                        ui.colored_label(
-                            ACCENT_TEAL,
-                            RichText::new(&prev.primary).monospace().strong(),
+                        ui.small("Vorschau:");
+                        ui.label(
+                            RichText::new(&prev.primary)
+                                .monospace()
+                                .color(accent_primary(dark_mode)),
                         );
-                        if let Some(sec) = prev.secondary {
-                            ui.small(format!("({})", sec));
-                        }
                     });
                 }
             }
 
             ui.horizontal(|ui| {
                 let edit = TextEdit::singleline(&mut self.current_input)
-                    .hint_text(
-                        "Ausdruck, Variable (a = 5), Funktion f(x) = ... oder CAS-Befehl eingeben...",
-                    )
-                    .font(FontId::monospace(15.5))
-                    .desired_width(ui.available_width() - 115.0);
+                    .hint_text("CAS-Eingabe (z.B. f(x) = x^3 - 3x, Ableitung(f), Stammfunktion(f), solve(x^2 = 2))")
+                    .font(FontId::monospace(15.0))
+                    .desired_width(ui.available_width() - 108.0);
                 let resp = ui.add(edit);
-                let enter_pressed =
-                    resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                if enter_pressed {
+                if resp.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
                     self.submit_current(env);
                     resp.request_focus();
                 }
 
-                if ui
-                    .add_sized(
-                        [105.0, 32.0],
-                        Button::new(
-                            RichText::new("Berechnen")
-                                .strong()
-                                .color(if dark_mode { Color32::BLACK } else { Color32::WHITE }),
-                        )
-                        .fill(if dark_mode { ACCENT_GOLD } else { ACCENT_TEAL }),
-                    )
-                    .clicked()
-                {
+                let run_btn = Button::new(RichText::new("Auswerten").strong().color(Color32::WHITE))
+                    .fill(accent_fill(dark_mode));
+                if ui.add_sized([100.0, 31.0], run_btn).clicked() {
                     self.submit_current(env);
                 }
             });

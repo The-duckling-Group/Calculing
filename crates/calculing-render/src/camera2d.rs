@@ -1,14 +1,19 @@
-use egui::{Color32, FontId, Painter, Pos2, Rect, Stroke, Vec2};
+use egui::{Align2, Color32, CornerRadius, FontId, Painter, Pos2, Rect, Shape, Stroke, Vec2};
 use serde::{Deserialize, Serialize};
-use std::f64::consts::{PI, TAU};
+use std::f64::consts::PI;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Camera2D {
     pub center_x: f64,
     pub center_y: f64,
-    /// Pixels per 1 world unit
-    pub scale: f64,
+    /// Pixels per 1 world X unit
+    pub scale_x: f64,
+    /// Pixels per 1 world Y unit
+    pub scale_y: f64,
+    pub lock_aspect: bool,
     pub show_grid: bool,
+    pub show_minor_grid: bool,
+    pub show_axes: bool,
     pub polar_grid: bool,
     pub pi_ticks_x: bool,
 }
@@ -18,8 +23,12 @@ impl Default for Camera2D {
         Self {
             center_x: 0.0,
             center_y: 0.0,
-            scale: 56.0,
+            scale_x: 60.0,
+            scale_y: 60.0,
+            lock_aspect: true,
             show_grid: true,
+            show_minor_grid: true,
+            show_axes: true,
             polar_grid: false,
             pi_ticks_x: false,
         }
@@ -30,21 +39,28 @@ impl Camera2D {
     pub fn reset_home(&mut self) {
         self.center_x = 0.0;
         self.center_y = 0.0;
-        self.scale = 56.0;
+        self.scale_x = 60.0;
+        self.scale_y = 60.0;
+        self.lock_aspect = true;
+    }
+
+    pub fn equalize_axes(&mut self) {
+        self.scale_y = self.scale_x;
+        self.lock_aspect = true;
     }
 
     pub fn world_to_screen(&self, rect: Rect, wx: f64, wy: f64) -> Pos2 {
         let c = rect.center();
         Pos2::new(
-            c.x + ((wx - self.center_x) * self.scale) as f32,
-            c.y - ((wy - self.center_y) * self.scale) as f32,
+            c.x + ((wx - self.center_x) * self.scale_x) as f32,
+            c.y - ((wy - self.center_y) * self.scale_y) as f32,
         )
     }
 
     pub fn screen_to_world(&self, rect: Rect, pos: Pos2) -> (f64, f64) {
         let c = rect.center();
-        let wx = self.center_x + ((pos.x - c.x) as f64) / self.scale;
-        let wy = self.center_y - ((pos.y - c.y) as f64) / self.scale;
+        let wx = self.center_x + ((pos.x - c.x) as f64) / self.scale_x;
+        let wy = self.center_y - ((pos.y - c.y) as f64) / self.scale_y;
         (wx, wy)
     }
 
@@ -54,57 +70,69 @@ impl Camera2D {
         (x_min, x_max, y_min, y_max)
     }
 
-    pub fn zoom_at(&mut self, rect: Rect, anchor: Pos2, factor: f64) {
+    pub fn zoom_at(&mut self, rect: Rect, anchor: Pos2, factor_x: f64, factor_y: f64) {
         let (wx, wy) = self.screen_to_world(rect, anchor);
-        self.scale = (self.scale * factor).clamp(1e-3, 1e6);
+        self.scale_x = (self.scale_x * factor_x).clamp(1e-3, 1e6);
+        if self.lock_aspect && (factor_x - factor_y).abs() < 1e-9 {
+            self.scale_y = self.scale_x;
+        } else {
+            self.scale_y = (self.scale_y * factor_y).clamp(1e-3, 1e6);
+        }
         let c = rect.center();
-        self.center_x = wx - ((anchor.x - c.x) as f64) / self.scale;
-        self.center_y = wy + ((anchor.y - c.y) as f64) / self.scale;
+        self.center_x = wx - ((anchor.x - c.x) as f64) / self.scale_x;
+        self.center_y = wy + ((anchor.y - c.y) as f64) / self.scale_y;
     }
 
     pub fn pan_pixels(&mut self, delta: Vec2) {
-        self.center_x -= (delta.x as f64) / self.scale;
-        self.center_y += (delta.y as f64) / self.scale;
+        self.center_x -= (delta.x as f64) / self.scale_x;
+        self.center_y += (delta.y as f64) / self.scale_y;
     }
 
     pub fn draw_axes_and_grid(&self, painter: &Painter, rect: Rect, dark_mode: bool) {
         let bg = if dark_mode {
-            Color32::from_rgb(13, 16, 23)
+            Color32::from_rgb(18, 20, 26)
         } else {
-            Color32::from_rgb(250, 251, 253)
+            Color32::from_rgb(255, 255, 255)
         };
         painter.rect_filled(rect, 0.0, bg);
 
         let minor_col = if dark_mode {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 11)
+            Color32::from_rgba_unmultiplied(255, 255, 255, 9)
         } else {
-            Color32::from_rgba_unmultiplied(15, 23, 42, 14)
+            Color32::from_rgba_unmultiplied(15, 23, 42, 11)
         };
         let major_col = if dark_mode {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 26)
+            Color32::from_rgba_unmultiplied(255, 255, 255, 22)
         } else {
-            Color32::from_rgba_unmultiplied(15, 23, 42, 32)
+            Color32::from_rgba_unmultiplied(15, 23, 42, 26)
         };
         let axis_col = if dark_mode {
-            Color32::from_rgb(168, 180, 202)
+            Color32::from_rgb(176, 186, 204)
         } else {
-            Color32::from_rgb(51, 65, 85)
+            Color32::from_rgb(38, 46, 62)
         };
         let label_col = if dark_mode {
-            Color32::from_rgb(142, 155, 178)
+            Color32::from_rgb(154, 165, 184)
         } else {
             Color32::from_rgb(71, 85, 105)
         };
+        let label_bg = if dark_mode {
+            Color32::from_rgba_unmultiplied(18, 20, 26, 210)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 220)
+        };
 
         let (x_min, x_max, y_min, y_max) = self.world_bounds(rect);
-        let target_px = 85.0;
-        let raw_step = target_px / self.scale;
-        let step_y = nice_step(raw_step);
+        let target_px = 88.0;
+        let raw_step_x = target_px / self.scale_x;
+        let raw_step_y = target_px / self.scale_y;
+
         let step_x = if self.pi_ticks_x {
-            nice_pi_step(raw_step)
+            nice_pi_step(raw_step_x)
         } else {
-            step_y
+            nice_step(raw_step_x)
         };
+        let step_y = nice_step(raw_step_y);
 
         if self.show_grid {
             if self.polar_grid {
@@ -116,8 +144,8 @@ impl Camera2D {
                 let mut r = step_y;
                 let mut guard = 0;
                 while r <= max_r && guard < 120 {
-                    let px_r = (r * self.scale) as f32;
-                    painter.circle_stroke(origin, px_r, Stroke::new(1.0, major_col));
+                    let px_rx = (r * self.scale_x) as f32;
+                    painter.circle_stroke(origin, px_rx, Stroke::new(1.0, major_col));
                     r += step_y;
                     guard += 1;
                 }
@@ -127,40 +155,40 @@ impl Camera2D {
                     painter.line_segment([origin, far], Stroke::new(1.0, minor_col));
                 }
             } else {
-                // Minor grid lines (5 subdivisions)
-                let sub_x = step_x / 5.0;
-                if sub_x * self.scale >= 12.0 {
-                    let mut x = (x_min / sub_x).floor() * sub_x;
-                    let mut guard = 0;
-                    while x <= x_max && guard < 400 {
-                        let sx = self.world_to_screen(rect, x, 0.0).x;
-                        painter.line_segment(
-                            [Pos2::new(sx, rect.top()), Pos2::new(sx, rect.bottom())],
-                            Stroke::new(1.0, minor_col),
-                        );
-                        x += sub_x;
-                        guard += 1;
+                if self.show_minor_grid {
+                    let sub_x = step_x / 5.0;
+                    if sub_x * self.scale_x >= 13.0 {
+                        let mut x = (x_min / sub_x).floor() * sub_x;
+                        let mut guard = 0;
+                        while x <= x_max && guard < 420 {
+                            let sx = self.world_to_screen(rect, x, 0.0).x;
+                            painter.line_segment(
+                                [Pos2::new(sx, rect.top()), Pos2::new(sx, rect.bottom())],
+                                Stroke::new(1.0, minor_col),
+                            );
+                            x += sub_x;
+                            guard += 1;
+                        }
                     }
-                }
-                let sub_y = step_y / 5.0;
-                if sub_y * self.scale >= 12.0 {
-                    let mut y = (y_min / sub_y).floor() * sub_y;
-                    let mut guard = 0;
-                    while y <= y_max && guard < 400 {
-                        let sy = self.world_to_screen(rect, 0.0, y).y;
-                        painter.line_segment(
-                            [Pos2::new(rect.left(), sy), Pos2::new(rect.right(), sy)],
-                            Stroke::new(1.0, minor_col),
-                        );
-                        y += sub_y;
-                        guard += 1;
+                    let sub_y = step_y / 5.0;
+                    if sub_y * self.scale_y >= 13.0 {
+                        let mut y = (y_min / sub_y).floor() * sub_y;
+                        let mut guard = 0;
+                        while y <= y_max && guard < 420 {
+                            let sy = self.world_to_screen(rect, 0.0, y).y;
+                            painter.line_segment(
+                                [Pos2::new(rect.left(), sy), Pos2::new(rect.right(), sy)],
+                                Stroke::new(1.0, minor_col),
+                            );
+                            y += sub_y;
+                            guard += 1;
+                        }
                     }
                 }
 
-                // Major grid lines
                 let mut x = (x_min / step_x).floor() * step_x;
                 let mut guard = 0;
-                while x <= x_max && guard < 120 {
+                while x <= x_max && guard < 130 {
                     let sx = self.world_to_screen(rect, x, 0.0).x;
                     painter.line_segment(
                         [Pos2::new(sx, rect.top()), Pos2::new(sx, rect.bottom())],
@@ -172,7 +200,7 @@ impl Camera2D {
 
                 let mut y = (y_min / step_y).floor() * step_y;
                 let mut guard = 0;
-                while y <= y_max && guard < 120 {
+                while y <= y_max && guard < 130 {
                     let sy = self.world_to_screen(rect, 0.0, y).y;
                     painter.line_segment(
                         [Pos2::new(rect.left(), sy), Pos2::new(rect.right(), sy)],
@@ -184,44 +212,90 @@ impl Camera2D {
             }
         }
 
-        // Principal X and Y Axes
+        if !self.show_axes {
+            return;
+        }
+
         let origin = self.world_to_screen(rect, 0.0, 0.0);
-        let axis_y_screen = origin.y.clamp(rect.top() + 18.0, rect.bottom() - 20.0);
-        let axis_x_screen = origin.x.clamp(rect.left() + 28.0, rect.right() - 20.0);
+        let axis_y_screen = origin.y.clamp(rect.top() + 18.0, rect.bottom() - 22.0);
+        let axis_x_screen = origin.x.clamp(rect.left() + 34.0, rect.right() - 22.0);
 
+        // X Axis + Positive Arrowhead
         if origin.y >= rect.top() && origin.y <= rect.bottom() {
+            let right_tip = Pos2::new(rect.right() - 4.0, origin.y);
             painter.line_segment(
-                [Pos2::new(rect.left(), origin.y), Pos2::new(rect.right(), origin.y)],
-                Stroke::new(1.6, axis_col),
+                [Pos2::new(rect.left(), origin.y), right_tip],
+                Stroke::new(1.5, axis_col),
             );
-        }
-        if origin.x >= rect.left() && origin.x <= rect.right() {
-            painter.line_segment(
-                [Pos2::new(origin.x, rect.top()), Pos2::new(origin.x, rect.bottom())],
-                Stroke::new(1.6, axis_col),
+            painter.add(Shape::convex_polygon(
+                vec![
+                    right_tip,
+                    Pos2::new(right_tip.x - 8.5, right_tip.y - 4.0),
+                    Pos2::new(right_tip.x - 8.5, right_tip.y + 4.0),
+                ],
+                axis_col,
+                Stroke::NONE,
+            ));
+            painter.text(
+                Pos2::new(right_tip.x - 10.0, right_tip.y - 8.0),
+                Align2::RIGHT_BOTTOM,
+                "x",
+                FontId::proportional(12.5),
+                axis_col,
             );
         }
 
-        // Tick labels
-        let font = FontId::monospace(11.0);
+        // Y Axis + Positive Arrowhead
+        if origin.x >= rect.left() && origin.x <= rect.right() {
+            let top_tip = Pos2::new(origin.x, rect.top() + 4.0);
+            painter.line_segment(
+                [Pos2::new(origin.x, rect.bottom()), top_tip],
+                Stroke::new(1.5, axis_col),
+            );
+            painter.add(Shape::convex_polygon(
+                vec![
+                    top_tip,
+                    Pos2::new(top_tip.x - 4.0, top_tip.y + 8.5),
+                    Pos2::new(top_tip.x + 4.0, top_tip.y + 8.5),
+                ],
+                axis_col,
+                Stroke::NONE,
+            ));
+            painter.text(
+                Pos2::new(top_tip.x + 8.0, top_tip.y + 4.0),
+                Align2::LEFT_TOP,
+                "y",
+                FontId::proportional(12.5),
+                axis_col,
+            );
+        }
+
+        let font = FontId::proportional(11.5);
         let mut x = (x_min / step_x).floor() * step_x;
         let mut guard = 0;
         while x <= x_max && guard < 100 {
             if x.abs() > step_x * 1e-4 {
                 let sx = self.world_to_screen(rect, x, 0.0).x;
-                if sx > rect.left() + 20.0 && sx < rect.right() - 20.0 {
+                if sx > rect.left() + 24.0 && sx < rect.right() - 24.0 {
+                    if origin.y >= rect.top() && origin.y <= rect.bottom() {
+                        painter.line_segment(
+                            [Pos2::new(sx, origin.y - 3.0), Pos2::new(sx, origin.y + 3.0)],
+                            Stroke::new(1.2, axis_col),
+                        );
+                    }
                     let txt = if self.pi_ticks_x {
                         format_pi_tick(x)
                     } else {
                         format_tick(x)
                     };
-                    painter.text(
-                        Pos2::new(sx, axis_y_screen + 10.0),
-                        egui::Align2::CENTER_TOP,
-                        txt,
-                        font.clone(),
-                        label_col,
+                    let galley = painter.layout_no_wrap(txt, font.clone(), label_col);
+                    let pos = Pos2::new(sx - galley.size().x * 0.5, axis_y_screen + 6.0);
+                    painter.rect_filled(
+                        Rect::from_min_size(pos - Vec2::new(2.0, 1.0), galley.size() + Vec2::new(4.0, 2.0)),
+                        CornerRadius::same(2),
+                        label_bg,
                     );
+                    painter.galley(pos, galley, label_col);
                 }
             }
             x += step_x;
@@ -233,14 +307,25 @@ impl Camera2D {
         while y <= y_max && guard < 100 {
             if y.abs() > step_y * 1e-4 {
                 let sy = self.world_to_screen(rect, 0.0, y).y;
-                if sy > rect.top() + 14.0 && sy < rect.bottom() - 14.0 {
-                    painter.text(
-                        Pos2::new(axis_x_screen - 6.0, sy),
-                        egui::Align2::RIGHT_CENTER,
-                        format_tick(y),
-                        font.clone(),
-                        label_col,
+                if sy > rect.top() + 18.0 && sy < rect.bottom() - 18.0 {
+                    if origin.x >= rect.left() && origin.x <= rect.right() {
+                        painter.line_segment(
+                            [Pos2::new(origin.x - 3.0, sy), Pos2::new(origin.x + 3.0, sy)],
+                            Stroke::new(1.2, axis_col),
+                        );
+                    }
+                    let txt = format_tick(y);
+                    let galley = painter.layout_no_wrap(txt, font.clone(), label_col);
+                    let pos = Pos2::new(
+                        axis_x_screen - galley.size().x - 6.0,
+                        sy - galley.size().y * 0.5,
                     );
+                    painter.rect_filled(
+                        Rect::from_min_size(pos - Vec2::new(2.0, 1.0), galley.size() + Vec2::new(4.0, 2.0)),
+                        CornerRadius::same(2),
+                        label_bg,
+                    );
+                    painter.galley(pos, galley, label_col);
                 }
             }
             y += step_y;
@@ -253,15 +338,13 @@ impl Camera2D {
             && origin.y < rect.bottom() - 16.0
         {
             painter.text(
-                Pos2::new(origin.x - 6.0, origin.y + 8.0),
-                egui::Align2::RIGHT_TOP,
+                Pos2::new(origin.x - 6.0, origin.y + 6.0),
+                Align2::RIGHT_TOP,
                 "0",
                 font,
                 label_col,
             );
         }
-
-        let _ = TAU;
     }
 }
 
@@ -311,7 +394,7 @@ fn format_pi_tick(v: f64) -> String {
     let den = 4 / g;
     let n_str = match num {
         1 => "π".into(),
-        -1 => "-π".into(),
+        -1 => "−π".into(),
         k => format!("{}π", k),
     };
     if den == 1 {

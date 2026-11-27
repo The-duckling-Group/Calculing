@@ -65,7 +65,9 @@ pub fn contains_var(expr: &Expr, var: &str) -> bool {
         Expr::Number(_) => false,
         Expr::Var(v) => v == var,
         Expr::Unary { expr, .. } => contains_var(expr, var),
-        Expr::Binary { left, right, .. } => contains_var(left, var) || contains_var(right, var),
+        Expr::Binary { left, right, .. } | Expr::Compare { left, right, .. } => {
+            contains_var(left, var) || contains_var(right, var)
+        }
         Expr::Call { args, .. } | Expr::Tuple(args) => args.iter().any(|a| contains_var(a, var)),
     }
 }
@@ -77,7 +79,7 @@ pub fn differentiate(expr: &Expr, var: &str) -> Expr {
     }
 
     match expr {
-        Expr::Number(_) => num(0.0),
+        Expr::Number(_) | Expr::Compare { .. } => num(0.0),
         Expr::Var(v) => {
             if v == var {
                 num(1.0)
@@ -106,30 +108,21 @@ pub fn differentiate(expr: &Expr, var: &str) -> Expr {
                     let l_has = contains_var(left, var);
                     let r_has = contains_var(right, var);
                     match (l_has, r_has) {
-                        (true, false) => {
-                            // d/dx [u^c] = c * u^(c - 1) * u'
+                        (true, false) => mul(
                             mul(
-                                mul(
-                                    (**right).clone(),
-                                    pow((**left).clone(), sub((**right).clone(), num(1.0))),
-                                ),
-                                dl,
-                            )
-                        }
-                        (false, true) => {
-                            // d/dx [a^v] = a^v * ln(a) * v'
-                            mul(mul(expr.clone(), call1("ln", (**left).clone())), dr)
-                        }
-                        (true, true) => {
-                            // Generalized power rule: u^v * (v' * ln(u) + v * u' / u)
-                            mul(
-                                expr.clone(),
-                                add(
-                                    mul(dr, call1("ln", (**left).clone())),
-                                    div(mul((**right).clone(), dl), (**left).clone()),
-                                ),
-                            )
-                        }
+                                (**right).clone(),
+                                pow((**left).clone(), sub((**right).clone(), num(1.0))),
+                            ),
+                            dl,
+                        ),
+                        (false, true) => mul(mul(expr.clone(), call1("ln", (**left).clone())), dr),
+                        (true, true) => mul(
+                            expr.clone(),
+                            add(
+                                mul(dr, call1("ln", (**left).clone())),
+                                div(mul((**right).clone(), dl), (**left).clone()),
+                            ),
+                        ),
                         (false, false) => num(0.0),
                     }
                 }
@@ -139,9 +132,20 @@ pub fn differentiate(expr: &Expr, var: &str) -> Expr {
             if args.is_empty() {
                 return num(0.0);
             }
+            let lname = name.to_ascii_lowercase();
+            if matches!(lname.as_str(), "if" | "wenn") && args.len() >= 2 {
+                let mut new_args = vec![args[0].clone(), differentiate(&args[1], var)];
+                if args.len() >= 3 {
+                    new_args.push(differentiate(&args[2], var));
+                }
+                return Expr::Call {
+                    name: name.clone(),
+                    args: new_args,
+                };
+            }
+
             let u = &args[0];
             let du = differentiate(u, var);
-            let lname = name.to_ascii_lowercase();
             let outer = match lname.as_str() {
                 "sin" => call1("cos", u.clone()),
                 "cos" => neg(call1("sin", u.clone())),
@@ -185,7 +189,173 @@ pub fn differentiate_nth(expr: &Expr, var: &str, order: usize) -> Expr {
     cur
 }
 
-/// Multi-pass algebraic simplifier producing clean, human-readable symbolic expressions.
+/// Symbolic indefinite integration (Stammfunktion `∫ f(x) dx`) for polynomials, powers, exponentials, trig, and linear combinations.
+pub fn integrate_symbolic(expr: &Expr, var: &str) -> Option<Expr> {
+    let s = simplify(expr);
+    let res = integrate_sym_inner(&s, var)?;
+    Some(simplify(&res))
+}
+
+fn extract_linear_ax_b(expr: &Expr, var: &str) -> Option<(f64, f64)> {
+    // Checks if `expr` is `a * var + b` (with constant `a != 0`)
+    if !contains_var(expr, var) {
+        return None;
+    }
+    match expr {
+        Expr::Var(v) if v == var => Some((1.0, 0.0)),
+        Expr::Unary {
+            op: UnaryOp::Neg,
+            expr: inner,
+        } => {
+            let (a, b) = extract_linear_ax_b(inner, var)?;
+            Some((-a, -b))
+        }
+        Expr::Binary { op, left, right } => match op {
+            BinaryOp::Mul => {
+                if let Expr::Number(c) = **left {
+                    let (a, b) = extract_linear_ax_b(right, var)?;
+                    Some((c * a, c * b))
+                } else if let Expr::Number(c) = **right {
+                    let (a, b) = extract_linear_ax_b(left, var)?;
+                    Some((c * a, c * b))
+                } else {
+                    None
+                }
+            }
+            BinaryOp::Add => {
+                if !contains_var(right, var) {
+                    if let Expr::Number(b2) = **right {
+                        let (a, b1) = extract_linear_ax_b(left, var)?;
+                        return Some((a, b1 + b2));
+                    }
+                }
+                if !contains_var(left, var) {
+                    if let Expr::Number(b1) = **left {
+                        let (a, b2) = extract_linear_ax_b(right, var)?;
+                        return Some((a, b1 + b2));
+                    }
+                }
+                None
+            }
+            BinaryOp::Sub => {
+                if !contains_var(right, var) {
+                    if let Expr::Number(b2) = **right {
+                        let (a, b1) = extract_linear_ax_b(left, var)?;
+                        return Some((a, b1 - b2));
+                    }
+                }
+                None
+            }
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn integrate_sym_inner(expr: &Expr, var: &str) -> Option<Expr> {
+    if !contains_var(expr, var) {
+        return Some(mul(expr.clone(), Expr::Var(var.into())));
+    }
+
+    match expr {
+        Expr::Var(v) if v == var => Some(mul(num(0.5), pow(Expr::Var(var.into()), num(2.0)))),
+        Expr::Unary {
+            op: UnaryOp::Neg,
+            expr: inner,
+        } => Some(neg(integrate_sym_inner(inner, var)?)),
+        Expr::Binary { op, left, right } => match op {
+            BinaryOp::Add => Some(add(
+                integrate_sym_inner(left, var)?,
+                integrate_sym_inner(right, var)?,
+            )),
+            BinaryOp::Sub => Some(sub(
+                integrate_sym_inner(left, var)?,
+                integrate_sym_inner(right, var)?,
+            )),
+            BinaryOp::Mul => {
+                if !contains_var(left, var) {
+                    Some(mul((**left).clone(), integrate_sym_inner(right, var)?))
+                } else if !contains_var(right, var) {
+                    Some(mul((**right).clone(), integrate_sym_inner(left, var)?))
+                } else {
+                    None
+                }
+            }
+            BinaryOp::Div => {
+                if !contains_var(right, var) {
+                    Some(div(integrate_sym_inner(left, var)?, (**right).clone()))
+                } else if !contains_var(left, var) {
+                    // c / (a*x + b) -> (c/a) * ln(|a*x + b|)
+                    if let Some((a, _)) = extract_linear_ax_b(right, var) {
+                        return Some(mul(
+                            div((**left).clone(), num(a)),
+                            call1("ln", call1("abs", (**right).clone())),
+                        ));
+                    }
+                    // c / (1 + x^2) -> c * atan(x)
+                    if **right == add(num(1.0), pow(Expr::Var(var.into()), num(2.0)))
+                        || **right == add(pow(Expr::Var(var.into()), num(2.0)), num(1.0))
+                    {
+                        return Some(mul((**left).clone(), call1("atan", Expr::Var(var.into()))));
+                    }
+                    None
+                } else {
+                    None
+                }
+            }
+            BinaryOp::Pow => {
+                // (a*x + b)^n
+                if !contains_var(right, var) {
+                    if let Expr::Number(n) = **right {
+                        if let Some((a, _)) = extract_linear_ax_b(left, var) {
+                            if (n + 1.0).abs() < 1e-12 {
+                                return Some(mul(
+                                    num(1.0 / a),
+                                    call1("ln", call1("abs", (**left).clone())),
+                                ));
+                            } else {
+                                return Some(div(
+                                    pow((**left).clone(), num(n + 1.0)),
+                                    num(a * (n + 1.0)),
+                                ));
+                            }
+                        }
+                    }
+                }
+                // e^(a*x + b)
+                if **left == Expr::Var("e".into()) {
+                    if let Some((a, _)) = extract_linear_ax_b(right, var) {
+                        return Some(div(expr.clone(), num(a)));
+                    }
+                }
+                None
+            }
+            BinaryOp::Rem => None,
+        },
+        Expr::Call { name, args } if args.len() == 1 => {
+            let u = &args[0];
+            let (a, _) = extract_linear_ax_b(u, var)?;
+            let inv_a = num(1.0 / a);
+            match name.to_ascii_lowercase().as_str() {
+                "sin" => Some(neg(mul(inv_a, call1("cos", u.clone())))),
+                "cos" => Some(mul(inv_a, call1("sin", u.clone()))),
+                "exp" => Some(mul(inv_a, call1("exp", u.clone()))),
+                "sinh" => Some(mul(inv_a, call1("cosh", u.clone()))),
+                "cosh" => Some(mul(inv_a, call1("sinh", u.clone()))),
+                "sqrt" => Some(mul(
+                    num(2.0 / (3.0 * a)),
+                    pow(u.clone(), num(1.5)),
+                )),
+                "ln" if (a - 1.0).abs() < 1e-12 && *u == Expr::Var(var.into()) => {
+                    Some(sub(mul(u.clone(), call1("ln", u.clone())), u.clone()))
+                }
+                _ => None,
+            }
+        }
+        _ => None,
+    }
+}
+
 pub fn simplify(expr: &Expr) -> Expr {
     let mut cur = expr.clone();
     for _ in 0..5 {
@@ -220,6 +390,11 @@ fn simplify_once(expr: &Expr) -> Expr {
             }
         }
         Expr::Var(v) => Expr::Var(v.clone()),
+        Expr::Compare { op, left, right } => Expr::Compare {
+            op: *op,
+            left: Box::new(simplify_once(left)),
+            right: Box::new(simplify_once(right)),
+        },
         Expr::Unary { op, expr: inner } => {
             let s = simplify_once(inner);
             match op {
@@ -251,7 +426,6 @@ fn simplify_once(expr: &Expr) -> Expr {
             let l = simplify_once(left);
             let r = simplify_once(right);
 
-            // Constant fold if both sides are literal numbers
             if let (Expr::Number(a), Expr::Number(b)) = (&l, &r) {
                 let folded = match op {
                     BinaryOp::Add => Some(a + b),
@@ -337,13 +511,11 @@ fn simplify_once(expr: &Expr) -> Expr {
                     if is_minus_one(&r) {
                         return neg(l);
                     }
-                    // Canonicalize numeric constant to the left: `x * 3` -> `3 * x`
                     if let (other, Expr::Number(c)) = (&l, &r) {
                         if !matches!(other, Expr::Number(_)) {
                             return mul(num(*c), other.clone());
                         }
                     }
-                    // Combine nested constant products: `a * (b * x)` -> `(a*b) * x`
                     if let (
                         Expr::Number(a),
                         Expr::Binary {
@@ -387,7 +559,6 @@ fn simplify_once(expr: &Expr) -> Expr {
                     if is_one(&l) {
                         return num(1.0);
                     }
-                    // (x^a)^b -> x^(a*b)
                     if let Expr::Binary {
                         op: BinaryOp::Pow,
                         left: base,
@@ -427,7 +598,6 @@ fn simplify_once(expr: &Expr) -> Expr {
     }
 }
 
-/// Generates a symbolic Taylor polynomial of `expr` around `x0` up to `order`.
 pub fn taylor_series(
     expr: &Expr,
     var: &str,
@@ -465,7 +635,6 @@ pub fn taylor_series(
     Ok(simplify(&total))
 }
 
-/// Adaptive Simpson's Rule numerical integration over `[a, b]`.
 pub fn integrate_simpson(
     expr: &Expr,
     var: &str,
@@ -485,7 +654,6 @@ pub fn integrate_simpson(
         e.eval_real(expr).unwrap_or(f64::NAN)
     };
 
-    // Split into 16 base panels, then run adaptive Simpson on each panel
     let panels = 16;
     let h = (hi - lo) / (panels as f64);
     let mut sum = 0.0;
@@ -552,7 +720,6 @@ fn adaptive_simpson_rec(
     }
 }
 
-/// Numerical two-sided limit estimation around `target`.
 pub fn limit_numerical(
     expr: &Expr,
     var: &str,
@@ -607,7 +774,6 @@ pub fn limit_numerical(
     }
 }
 
-/// Multi-root solver on `[min, max]` combining bracket scanning, bisection, and golden-section minimum check for even-multiplicity roots.
 pub fn solve_real_roots(
     expr: &Expr,
     var: &str,
@@ -644,7 +810,6 @@ pub fn solve_real_roots(
             push_unique(prev_x);
         } else if prev_y.is_finite() && y.is_finite() && prev_y * y < 0.0 {
             if let Some(r) = bisect_root(expr, var, prev_x, x, prev_y, y, &mut sub) {
-                // Reject vertical asymptotes (like tan(x) or 1/x jumping from +inf to -inf)
                 sub.set_var(var, r);
                 if let Ok(vr) = sub.eval_real(expr) {
                     if vr.abs() < 1e-3 {
@@ -653,7 +818,6 @@ pub fn solve_real_roots(
                 }
             }
         } else if prev_prev_y.is_finite() && prev_y.is_finite() && y.is_finite() {
-            // Check for touching root like (x - 2)^2 = 0 where |prev_y| is a local minimum near 0
             let a0 = prev_prev_y.abs();
             let a1 = prev_y.abs();
             let a2 = y.abs();
@@ -730,30 +894,50 @@ fn golden_min_abs(expr: &Expr, var: &str, mut a: f64, mut b: f64, env: &mut Eval
     0.5 * (a + b)
 }
 
-/// Converts a floating-point number into an exact fraction or exact π-multiple if within `1e-9`.
+/// Converts a floating-point number into an exact fraction, exact surd (`p·√d / q`), or exact π-multiple!
 pub fn format_fraction(val: f64) -> Option<String> {
     if !val.is_finite() || val.abs() > 1e8 || (val - val.round()).abs() < 1e-11 {
         return None;
     }
 
-    // 1. Check direct rational p/q via continued fractions
+    // 1. Direct rational p/q
     if let Some((p, q)) = approximate_rational(val, 10_000, 1e-9) {
         if q > 1 {
-            return Some(format!("Exakt: {} / {}", p, q));
+            return Some(format!("= {} / {}", p, q));
         }
     }
 
-    // 2. Check rational multiple of π: (p/q) * π
+    // 2. Common square root surds: (p/q) * √d for d ∈ {2, 3, 5, 6, 7, 10}
+    for d in [2i64, 3, 5, 6, 7, 10] {
+        let rt = (d as f64).sqrt();
+        let ratio = val / rt;
+        if let Some((p, q)) = approximate_rational(ratio, 64, 1e-9) {
+            if p != 0 {
+                let coeff = match p {
+                    1 => format!("√{}", d),
+                    -1 => format!("-√{}", d),
+                    k => format!("{}·√{}", k, d),
+                };
+                if q == 1 {
+                    return Some(format!("= {}", coeff));
+                } else {
+                    return Some(format!("= {} / {}", coeff, q));
+                }
+            }
+        }
+    }
+
+    // 3. Rational multiple of π: (p/q) * π
     let over_pi = val / PI;
     if over_pi.abs() > 1e-6 {
         if (over_pi - over_pi.round()).abs() < 1e-9 {
             let k = over_pi.round() as i64;
             if k == 1 {
-                return Some("Exakt: π".into());
+                return Some("= π".into());
             } else if k == -1 {
-                return Some("Exakt: -π".into());
+                return Some("= -π".into());
             } else if k != 0 {
-                return Some(format!("Exakt: {}π", k));
+                return Some(format!("= {}π", k));
             }
         }
         if let Some((p, q)) = approximate_rational(over_pi, 360, 1e-9) {
@@ -765,7 +949,7 @@ pub fn format_fraction(val: f64) -> Option<String> {
                 } else {
                     format!("{}π", p)
                 };
-                return Some(format!("Exakt: {} / {}", num_s, q));
+                return Some(format!("= {} / {}", num_s, q));
             }
         }
     }

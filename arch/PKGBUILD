@@ -1,8 +1,8 @@
 # Maintainer: The Duckling Group <https://github.com/The-duckling-Group/Calculing>
-pkgname=calculing
-pkgver=1.0.0
+pkgname=duckling-calc
+pkgver=2.0.0
 pkgrel=1
-pkgdesc="Full-featured Graphing, 3D Solids, Vectors, Geometry & CAS Calculator Suite for DucklingOS"
+pkgdesc="Duckling Calc — Scientific, 2D/3D Graphing, Solids, Vectors, Matrices & CAS Suite for DucklingOS"
 arch=('x86_64')
 url="https://github.com/The-duckling-Group/Calculing"
 license=('MIT' 'Apache-2.0')
@@ -19,8 +19,8 @@ build() {
 
 package() {
     cd "$startdir/.."
-    install -Dm755 "target/release/calculing" "$pkgdir/usr/bin/calculing"
-    install -Dm644 "assets/calculing.desktop" "$pkgdir/usr/share/applications/calculing.desktop"
-    install -Dm644 "assets/calculing.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/calculing.png"
-    install -Dm644 "assets/calculing-64.png" "$pkgdir/usr/share/icons/hicolor/64x64/apps/calculing.png"
+    install -Dm755 "target/release/duckling-calc" "$pkgdir/usr/bin/duckling-calc"
+    install -Dm644 "assets/duckling-calc.desktop" "$pkgdir/usr/share/applications/duckling-calc.desktop"
+    install -Dm644 "assets/duckling-calc.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/duckling-calc.png"
+    install -Dm644 "assets/duckling-calc-64.png" "$pkgdir/usr/share/icons/hicolor/64x64/apps/duckling-calc.png"
 }
