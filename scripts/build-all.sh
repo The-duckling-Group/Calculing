@@ -42,6 +42,8 @@ cp installer/windows/install-windows.ps1 dist/install-windows.ps1
 makensis \
   -DAPP_VERSION="$VERSION" \
   -DBIN_PATH="$REPO_ROOT/dist/DucklingCalc.exe" \
+  -DICO_PATH="$REPO_ROOT/assets/duckling-calc.ico" \
+  -DREADME_PATH="$REPO_ROOT/README.md" \
   -DOUT_SETUP="$REPO_ROOT/dist/DucklingCalc-Setup-${VERSION}-x86_64.exe" \
   installer/windows/duckling-calc.nsi
 

@@ -71,8 +71,10 @@ jobs:
             choco install nsis -y --no-progress
           }
           $binFull = (Resolve-Path "dist\DucklingCalc.exe").Path
+          $icoFull = (Resolve-Path "assets\duckling-calc.ico").Path
+          $readmeFull = (Resolve-Path "README.md").Path
           $outFull = Join-Path (Resolve-Path "dist").Path "DucklingCalc-Setup-$ver-x86_64.exe"
-          & $makensis "/DAPP_VERSION=$ver" "/DBIN_PATH=$binFull" "/DOUT_SETUP=$outFull" "installer\windows\duckling-calc.nsi"
+          & $makensis "/INPUTCHARSET" "UTF8" "/DAPP_VERSION=$ver" "/DBIN_PATH=$binFull" "/DICO_PATH=$icoFull" "/DREADME_PATH=$readmeFull" "/DOUT_SETUP=$outFull" "installer\windows\duckling-calc.nsi"
 
           Compress-Archive -Path "dist\DucklingCalc-Setup-$ver-x86_64.exe", "dist\DucklingCalc.exe", "dist\install-windows.ps1", "README.md" -DestinationPath "dist\duckling-calc-windows-x86_64.zip" -Force
 

@@ -13,10 +13,16 @@ Unicode true
   !define APP_VERSION "2.0.1"
 !endif
 !ifndef BIN_PATH
-  !define BIN_PATH "../../dist/DucklingCalc.exe"
+  !define BIN_PATH "..\..\dist\DucklingCalc.exe"
+!endif
+!ifndef ICO_PATH
+  !define ICO_PATH "..\..\assets\duckling-calc.ico"
+!endif
+!ifndef README_PATH
+  !define README_PATH "..\..\README.md"
 !endif
 !ifndef OUT_SETUP
-  !define OUT_SETUP "../../dist/DucklingCalc-Setup-${APP_VERSION}-x86_64.exe"
+  !define OUT_SETUP "..\..\dist\DucklingCalc-Setup-${APP_VERSION}-x86_64.exe"
 !endif
 
 Name "${APP_NAME} ${APP_VERSION}"
@@ -38,8 +44,8 @@ VIAddVersionKey "ProductVersion" "${APP_VERSION}.0"
 VIAddVersionKey "LegalCopyright" "Copyright (C) 2026 ${APP_PUBLISHER}"
 VIAddVersionKey "OriginalFilename" "DucklingCalc-Setup-${APP_VERSION}-x86_64.exe"
 
-!define MUI_ICON "../../assets/duckling-calc.ico"
-!define MUI_UNICON "../../assets/duckling-calc.ico"
+!define MUI_ICON "${ICO_PATH}"
+!define MUI_UNICON "${ICO_PATH}"
 !define MUI_ABORTWARNING
 !define MUI_FINISHPAGE_RUN "$INSTDIR\${APP_EXE}"
 !define MUI_FINISHPAGE_RUN_TEXT "${APP_NAME} jetzt starten"
@@ -62,8 +68,8 @@ Section "Duckling Calc Hauptprogramm" SecMain
   SetOutPath "$INSTDIR"
 
   File "/oname=${APP_EXE}" "${BIN_PATH}"
-  File "../../assets/duckling-calc.ico"
-  File "../../README.md"
+  File "/oname=duckling-calc.ico" "${ICO_PATH}"
+  File "/oname=README.md" "${README_PATH}"
 
   ; Strip any browser Mark-of-the-Web (Zone.Identifier) stream so installed exe starts with zero warnings
   Delete "$INSTDIR\${APP_EXE}:Zone.Identifier"
