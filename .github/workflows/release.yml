@@ -67,6 +67,9 @@ jobs:
           Copy-Item "installer\windows\install-windows.ps1" "dist\install-windows.ps1"
 
           $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          if (-not (Test-Path $makensis)) {
+            choco install nsis -y --no-progress
+          }
           $binFull = (Resolve-Path "dist\DucklingCalc.exe").Path
           $outFull = Join-Path (Resolve-Path "dist").Path "DucklingCalc-Setup-$ver-x86_64.exe"
           & $makensis "/DAPP_VERSION=$ver" "/DBIN_PATH=$binFull" "/DOUT_SETUP=$outFull" "installer\windows\duckling-calc.nsi"
