@@ -3,41 +3,37 @@
     windows_subsystem = "windows"
 )]
 
-mod app;
-mod icons;
-mod keypad;
-mod theme;
-mod views;
-
-use app::{DucklingCalcApp, SuiteMode};
-use calculing_core::eval::EvalEnv;
-use std::sync::Arc;
-
-fn load_embedded_icon() -> Option<Arc<egui::IconData>> {
-    let png_bytes = include_bytes!("../../../assets/duckling-calc-64.png");
-    let img = image::load_from_memory(png_bytes).ok()?.into_rgba8();
-    let (width, height) = img.dimensions();
-    Some(Arc::new(egui::IconData {
-        rgba: img.into_raw(),
-        width,
-        height,
-    }))
-}
-
-fn print_cli_help() {
-    println!("Duckling Calc v2.0.0 — Rechner-Suite für DucklingOS (Linux) & Windows");
-    println!("Entwickelt von The Duckling Group\n");
-    println!("Verwendung:");
-    println!("  duckling-calc                        Startet Duckling Calc");
-    println!("  duckling-calc --mode <MODUS>         Startet direkt in einem Modus:");
-    println!("                                       calc | 2d | 3d | cas | vectors | matrix | stats");
-    println!("  duckling-calc --keypad               Startet mit geöffneter Bildschirmtastatur");
-    println!("  duckling-calc --fresh                Startet mit leerem Arbeitsbereich");
-    println!("  duckling-calc --open <DATEI.json>    Öffnet eine gespeicherte Arbeitsmappe");
-    println!("  duckling-calc --eval \"<AUSDRUCK>\"    Berechnet einen Ausdruck direkt im Terminal");
-}
-
+#[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result {
+    use calculing_app::app::{DucklingCalcApp, SuiteMode};
+    use calculing_app::{theme, views};
+    use calculing_core::eval::EvalEnv;
+    use std::sync::Arc;
+
+    fn load_embedded_icon() -> Option<Arc<egui::IconData>> {
+        let png_bytes = include_bytes!("../../../assets/duckling-calc-64.png");
+        let img = image::load_from_memory(png_bytes).ok()?.into_rgba8();
+        let (width, height) = img.dimensions();
+        Some(Arc::new(egui::IconData {
+            rgba: img.into_raw(),
+            width,
+            height,
+        }))
+    }
+
+    fn print_cli_help() {
+        println!("Duckling Calc v2.0.1 — Rechner-Suite für DucklingOS (Linux), Windows & Web");
+        println!("Entwickelt von The Duckling Group\n");
+        println!("Verwendung:");
+        println!("  duckling-calc                        Startet Duckling Calc");
+        println!("  duckling-calc --mode <MODUS>         Startet direkt in einem Modus:");
+        println!("                                       calc | 2d | 3d | sheets | coords | cas | vectors | matrix | stats");
+        println!("  duckling-calc --keypad               Startet mit geöffneter Bildschirmtastatur");
+        println!("  duckling-calc --fresh                Startet mit leerem Arbeitsbereich");
+        println!("  duckling-calc --open <DATEI.json>    Öffnet eine gespeicherte Arbeitsmappe");
+        println!("  duckling-calc --eval \"<AUSDRUCK>\"    Berechnet einen Ausdruck direkt im Terminal");
+    }
+
     let args: Vec<String> = std::env::args().collect();
     let mut initial_mode: Option<SuiteMode> = None;
     let mut start_keypad = false;
@@ -50,6 +46,10 @@ fn main() -> eframe::Result {
         match args[i].as_str() {
             "-h" | "--help" => {
                 print_cli_help();
+                return Ok(());
+            }
+            "-v" | "--version" => {
+                println!("Duckling Calc 2.0.1");
                 return Ok(());
             }
             "--eval" | "-e" => {
@@ -102,7 +102,7 @@ fn main() -> eframe::Result {
         .with_title("Duckling Calc")
         .with_app_id("duckling-calc")
         .with_inner_size([1360.0, 850.0])
-        .with_min_inner_size([880.0, 560.0]);
+        .with_min_inner_size([900.0, 560.0]);
 
     if let Some(icon) = load_embedded_icon() {
         viewport = viewport.with_icon(icon);
@@ -141,3 +141,6 @@ fn main() -> eframe::Result {
         }),
     )
 }
+
+#[cfg(target_arch = "wasm32")]
+fn main() {}

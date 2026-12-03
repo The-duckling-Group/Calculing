@@ -6,6 +6,8 @@ pub enum NavIcon {
     Calculator,
     Graph2D,
     Space3D,
+    Spreadsheet,
+    CoordTable,
     Cas,
     VectorsMatrix,
     Stats,
@@ -22,7 +24,13 @@ pub fn paint_nav_icon(painter: &Painter, rect: Rect, icon: NavIcon, color: Color
             let b = Rect::from_center_size(c, Vec2::new(r * 1.65, r * 1.95));
             painter.rect_stroke(b, CornerRadius::same(2), st, egui::StrokeKind::Inside);
             let disp_y = b.top() + b.height() * 0.34;
-            painter.line_segment([Pos2::new(b.left() + 2.0, disp_y), Pos2::new(b.right() - 2.0, disp_y)], st);
+            painter.line_segment(
+                [
+                    Pos2::new(b.left() + 2.0, disp_y),
+                    Pos2::new(b.right() - 2.0, disp_y),
+                ],
+                st,
+            );
             for gx in [-0.24, 0.24] {
                 for gy in [0.56, 0.78] {
                     painter.circle_filled(
@@ -76,8 +84,47 @@ pub fn paint_nav_icon(painter: &Painter, rect: Rect, icon: NavIcon, color: Color
                 painter.line_segment([a, b], st);
             }
         }
+        NavIcon::Spreadsheet => {
+            let b = Rect::from_center_size(c, Vec2::new(r * 1.95, r * 1.8));
+            painter.rect_stroke(b, CornerRadius::same(2), st, egui::StrokeKind::Inside);
+            let y1 = b.top() + b.height() * 0.35;
+            let y2 = b.top() + b.height() * 0.68;
+            let x1 = b.left() + b.width() * 0.38;
+            painter.line_segment([Pos2::new(b.left(), y1), Pos2::new(b.right(), y1)], st);
+            painter.line_segment(
+                [Pos2::new(b.left(), y2), Pos2::new(b.right(), y2)],
+                Stroke::new(1.1, color.gamma_multiply(0.75)),
+            );
+            painter.line_segment(
+                [Pos2::new(x1, b.top()), Pos2::new(x1, b.bottom())],
+                Stroke::new(1.1, color.gamma_multiply(0.75)),
+            );
+        }
+        NavIcon::CoordTable => {
+            let left = c.x - r * 0.92;
+            let right = c.x + r * 0.92;
+            let top = c.y - r * 0.92;
+            let bot = c.y + r * 0.92;
+            painter.line_segment(
+                [Pos2::new(left, bot), Pos2::new(right, bot)],
+                Stroke::new(1.2, color.gamma_multiply(0.7)),
+            );
+            painter.line_segment(
+                [Pos2::new(left, top), Pos2::new(left, bot)],
+                Stroke::new(1.2, color.gamma_multiply(0.7)),
+            );
+            let p1 = Pos2::new(left + r * 0.42, bot - r * 0.45);
+            let p2 = Pos2::new(c.x + r * 0.12, top + r * 0.35);
+            let p3 = Pos2::new(right - r * 0.15, c.y + r * 0.1);
+            painter.add(egui::Shape::line(
+                vec![p1, p2, p3],
+                Stroke::new(1.3, color.gamma_multiply(0.85)),
+            ));
+            for p in [p1, p2, p3] {
+                painter.circle_filled(p, 1.7, color);
+            }
+        }
         NavIcon::Cas => {
-            // Crisp integral sign ∫
             let pts = vec![
                 Pos2::new(c.x + r * 0.35, c.y - r * 0.88),
                 Pos2::new(c.x + r * 0.12, c.y - r * 0.95),
@@ -134,14 +181,14 @@ pub fn studio_tab_button(
     active: bool,
     dark_mode: bool,
 ) -> Response {
-    let font = egui::FontId::proportional(13.0);
+    let font = egui::FontId::proportional(12.6);
     let fg = if active {
         text_primary(dark_mode)
     } else {
         text_muted(dark_mode)
     };
     let galley = ui.painter().layout_no_wrap(label.to_string(), font, fg);
-    let desired = Vec2::new(galley.size().x + 36.0, 32.0);
+    let desired = Vec2::new(galley.size().x + 31.0, 31.0);
     let (rect, resp) = ui.allocate_exact_size(desired, Sense::click());
 
     if ui.is_rect_visible(rect) {
@@ -165,13 +212,13 @@ pub fn studio_tab_button(
             fg
         };
         let icon_rect = Rect::from_center_size(
-            Pos2::new(rect.left() + 15.0, rect.center().y),
-            Vec2::splat(15.0),
+            Pos2::new(rect.left() + 13.5, rect.center().y),
+            Vec2::splat(14.0),
         );
         paint_nav_icon(painter, icon_rect, icon, icon_col);
 
         let text_pos = Pos2::new(
-            rect.left() + 27.0,
+            rect.left() + 24.5,
             rect.center().y - galley.size().y * 0.5,
         );
         painter.galley(

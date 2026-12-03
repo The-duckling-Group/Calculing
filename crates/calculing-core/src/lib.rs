@@ -4,6 +4,7 @@ pub mod eval;
 pub mod geometry2d;
 pub mod linalg;
 pub mod solids3d;
+pub mod spreadsheet;
 pub mod stats;
 
 #[cfg(test)]
@@ -13,6 +14,7 @@ mod tests {
     use super::eval::*;
     use super::linalg::*;
     use super::solids3d::*;
+    use super::spreadsheet::*;
     use super::stats::*;
 
     #[test]
@@ -46,7 +48,8 @@ mod tests {
         let v2 = env.eval_real(&anti).unwrap();
         env.set_var("x", 0.0);
         let v0 = env.eval_real(&anti).unwrap();
-        let def_area = integrate_simpson(&parse_expr("3x^2 + cos(x)").unwrap(), "x", 0.0, 2.0, &env).unwrap();
+        let def_area =
+            integrate_simpson(&parse_expr("3x^2 + cos(x)").unwrap(), "x", 0.0, 2.0, &env).unwrap();
         assert!(((v2 - v0) - def_area).abs() < 1e-8);
 
         let surd = format_fraction((60.0_f64).to_radians().sin()).unwrap();
@@ -56,7 +59,9 @@ mod tests {
     #[test]
     fn test_equation_solver_and_complex() {
         let mut env = EvalEnv::default();
-        let out = env.execute_interactive("solve(x^3 - 6x^2 + 11x - 6 = 0, x)").unwrap();
+        let out = env
+            .execute_interactive("solve(x^3 - 6x^2 + 11x - 6 = 0, x)")
+            .unwrap();
         assert!(out.primary.contains("1"));
         assert!(out.primary.contains("2"));
         assert!(out.primary.contains("3"));
@@ -94,7 +99,6 @@ mod tests {
             assert!(!mesh.triangles.is_empty());
         }
 
-        // Rotate y = r (cylinder of radius 2, length 3 -> V = pi * 4 * 3 = 12*pi)
         let env = EvalEnv::default();
         let (_, vol) = build_revolution_x(&parse_expr("2").unwrap(), &env, 0.0, 3.0, 16, 16).unwrap();
         assert!((vol - 12.0 * std::f64::consts::PI).abs() < 1e-7);
@@ -102,5 +106,29 @@ mod tests {
         let pts = vec![(1.0, 3.0), (2.0, 5.0), (3.0, 7.0), (4.0, 9.0)];
         let reg = fit_regression(&pts, RegressionKind::Linear).unwrap();
         assert!((reg.r_squared - 1.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn test_excel_spreadsheet_engine() {
+        let env = EvalEnv::default();
+        let mut grid = vec![vec![SheetCell::default(); 4]; 6];
+        grid[0][0].raw = "10".into();
+        grid[1][0].raw = "20".into();
+        grid[2][0].raw = "30".into();
+        grid[3][0].raw = "=SUMME(A1:A3)".into();
+        grid[4][0].raw = "=MITTELWERT(A1:A3)".into();
+        grid[0][1].raw = "=WENN(A4 > 50; A5 * 2; 0)".into();
+        // Cycle test in C1 <-> C2
+        grid[0][2].raw = "=C2 + 1".into();
+        grid[1][2].raw = "=C1 + 1".into();
+
+        let vals = evaluate_grid(&grid, 6, 4, &env);
+        assert_eq!(vals[3][0], CellValue::Number(60.0));
+        assert_eq!(vals[4][0], CellValue::Number(20.0));
+        assert_eq!(vals[0][1], CellValue::Number(40.0));
+        assert_eq!(vals[0][2], CellValue::Error("#ZIRKEL!".into()));
+
+        let shifted = shift_formula_references("=A1 + $B$1 * C$2", 3, 1);
+        assert_eq!(shifted, "=B4 + $B$1 * D$2");
     }
 }

@@ -7,18 +7,17 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "2.0.0"
+version = "2.0.1"
 edition = "2021"
 authors = ["The Duckling Group"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/The-duckling-Group/Calculing"
-description = "Duckling Calc — Full-Featured Normal, Scientific, 2D/3D Graphing, Vectors & CAS Calculator Suite for DucklingOS (Linux) and Windows"
+description = "Duckling Calc — Full-Featured Normal, Scientific, 2D/3D Graphing, Excel Spreadsheet, Coordinate Table, Vectors & CAS Calculator Suite for DucklingOS (Linux), Windows, and Web"
 
 [workspace.dependencies]
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 image = { version = "0.25", default-features = false, features = ["png"] }
-eframe = { version = "0.37.0", default-features = false, features = ["default_fonts", "glow", "persistence", "wayland", "x11", "clipboard"] }
 egui = "0.37.0"
 
 [profile.release]

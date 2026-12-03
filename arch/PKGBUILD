@@ -1,8 +1,8 @@
 # Maintainer: The Duckling Group <https://github.com/The-duckling-Group/Calculing>
 pkgname=duckling-calc
-pkgver=2.0.0
+pkgver=2.0.1
 pkgrel=1
-pkgdesc="Duckling Calc — Scientific, 2D/3D Graphing, Solids, Vectors, Matrices & CAS Suite for DucklingOS"
+pkgdesc="Duckling Calc — Scientific, 2D/3D Graphing, Excel Spreadsheet, Coordinate Table, Solids, Vectors & CAS Suite for DucklingOS"
 arch=('x86_64')
 url="https://github.com/The-duckling-Group/Calculing"
 license=('MIT' 'Apache-2.0')

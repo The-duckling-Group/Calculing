@@ -1,0 +1,21 @@
+{
+  "name": "Duckling Calc",
+  "short_name": "Duckling Calc",
+  "description": "Vollständige Rechner-Suite: Wissenschaftlicher Rechner, 2D- & 3D-Grafikrechner, Excel-Tabellenrechner, Koordinaten-Tabellen-Rechner, Vektoren, Matrizen & CAS.",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#12141a",
+  "theme_color": "#12141a",
+  "icons": [
+    {
+      "src": "./duckling-calc-64.png",
+      "sizes": "64x64",
+      "type": "image/png"
+    },
+    {
+      "src": "./duckling-calc.png",
+      "sizes": "256x256",
+      "type": "image/png"
+    }
+  ]
+}

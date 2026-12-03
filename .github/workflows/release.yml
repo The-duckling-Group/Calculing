@@ -1,4 +1,4 @@
-name: Build & Release Duckling Calc (Linux & Windows .exe)
+name: Build & Release Duckling Calc (Linux, Windows Installer & Web)
 
 on:
   push:
@@ -11,10 +11,12 @@ on:
 
 permissions:
   contents: write
+  pages: write
+  id-token: write
 
 jobs:
   build-windows:
-    name: Build Windows x86_64 (DucklingCalc.exe)
+    name: Build Windows Installer & Portable .exe
     runs-on: windows-latest
     steps:
       - name: Checkout repository
@@ -39,27 +41,62 @@ jobs:
       - name: Run unit tests
         run: cargo test -p calculing-core
 
-      - name: Build Windows Release (.exe)
-        run: cargo build --release -p calculing-app
+      - name: Build Windows Release (.exe with Icon, VersionInfo & asInvoker Manifest)
+        run: cargo build --release --bin duckling-calc -p calculing-app
 
-      - name: Package Windows Archive
-        shell: bash
+      - name: Optional Authenticode Code Signing (Portable .exe)
+        if: env.WINDOWS_CERT_PFX_BASE64 != ''
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        shell: pwsh
         run: |
-          mkdir -p pkg-win
-          cp target/release/duckling-calc.exe DucklingCalc.exe
-          cp target/release/duckling-calc.exe pkg-win/DucklingCalc.exe
-          cp README.md pkg-win/
-          cd pkg-win
-          7z a ../duckling-calc-windows-x86_64.zip DucklingCalc.exe README.md
-          cd ..
+          $pfxBytes = [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64)
+          $pfxPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, $pfxBytes)
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Select-Object -Last 1
+          & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD "target\release\duckling-calc.exe"
+          Remove-Item $pfxPath -Force
 
-      - name: Upload Windows Artifact
+      - name: Build Windows NSIS Setup Installer & Archive
+        shell: pwsh
+        run: |
+          $ver = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"([^"]+)"').Matches[0].Groups[1].Value
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Copy-Item "target\release\duckling-calc.exe" "dist\DucklingCalc.exe"
+          Copy-Item "installer\windows\install-windows.ps1" "dist\install-windows.ps1"
+
+          $makensis = "C:\Program Files (x86)\NSIS\makensis.exe"
+          $binFull = (Resolve-Path "dist\DucklingCalc.exe").Path
+          $outFull = Join-Path (Resolve-Path "dist").Path "DucklingCalc-Setup-$ver-x86_64.exe"
+          & $makensis "/DAPP_VERSION=$ver" "/DBIN_PATH=$binFull" "/DOUT_SETUP=$outFull" "installer\windows\duckling-calc.nsi"
+
+          Compress-Archive -Path "dist\DucklingCalc-Setup-$ver-x86_64.exe", "dist\DucklingCalc.exe", "dist\install-windows.ps1", "README.md" -DestinationPath "dist\duckling-calc-windows-x86_64.zip" -Force
+
+      - name: Optional Authenticode Code Signing (Setup Installer)
+        if: env.WINDOWS_CERT_PFX_BASE64 != ''
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+        shell: pwsh
+        run: |
+          $pfxBytes = [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64)
+          $pfxPath = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+          [IO.File]::WriteAllBytes($pfxPath, $pfxBytes)
+          $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin\*\x64\signtool.exe" | Select-Object -Last 1
+          $setupExe = Get-ChildItem "dist\DucklingCalc-Setup-*-x86_64.exe" | Select-Object -First 1
+          & $signtool.FullName sign /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 /f $pfxPath /p $env:WINDOWS_CERT_PASSWORD $setupExe.FullName
+          Remove-Item $pfxPath -Force
+
+      - name: Upload Windows Artifacts
         uses: actions/upload-artifact@v4
         with:
           name: duckling-calc-windows-x86_64
           path: |
-            DucklingCalc.exe
-            duckling-calc-windows-x86_64.zip
+            dist/DucklingCalc-Setup-*-x86_64.exe
+            dist/DucklingCalc.exe
+            dist/install-windows.ps1
+            dist/duckling-calc-windows-x86_64.zip
           if-no-files-found: error
 
   build-linux:
@@ -92,7 +129,7 @@ jobs:
         run: cargo test --workspace
 
       - name: Build Linux Release Binary
-        run: cargo build --release -p calculing-app
+        run: cargo build --release --bin duckling-calc -p calculing-app
 
       - name: Package DucklingOS / Linux Archive
         run: |
@@ -118,30 +155,114 @@ jobs:
             duckling-calc-linux-x86_64.tar.gz
           if-no-files-found: error
 
+  build-web:
+    name: Build WebAssembly Web Version (WASM)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain (wasm32)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache Cargo & wasm-bindgen
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/wasm-bindgen
+            target
+          key: wasm-duckling-calc-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            wasm-duckling-calc-
+
+      - name: Install matching wasm-bindgen-cli
+        run: |
+          WB_VER=$(awk '/name = "wasm-bindgen"/{getline; gsub(/"/, "", $3); print $3; exit}' Cargo.lock)
+          echo "Using wasm-bindgen-cli version $WB_VER"
+          if ! wasm-bindgen --version 2>/dev/null | grep -q "$WB_VER"; then
+            cargo install wasm-bindgen-cli --version "$WB_VER" --locked --force
+          fi
+
+      - name: Build Duckling Calc Web Bundle
+        run: |
+          VER=$(sed -n 's/^version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)
+          CARGO_PROFILE_RELEASE_STRIP=none cargo build --release --lib --target wasm32-unknown-unknown -p calculing-app
+          mkdir -p dist-web
+          wasm-bindgen --target web --no-typescript --out-dir dist-web target/wasm32-unknown-unknown/release/calculing_app.wasm
+          cp web/index.html dist-web/index.html
+          cp web/manifest.json dist-web/manifest.json
+          cp assets/duckling-calc.png dist-web/duckling-calc.png
+          cp assets/duckling-calc-64.png dist-web/duckling-calc-64.png
+          touch dist-web/.nojekyll
+          (cd dist-web && zip -r "../duckling-calc-web-${VER}.zip" .)
+
+      - name: Upload Web Release Archive
+        uses: actions/upload-artifact@v4
+        with:
+          name: duckling-calc-web
+          path: duckling-calc-web-*.zip
+          if-no-files-found: error
+
+      - name: Upload GitHub Pages Artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist-web
+
+  deploy-pages:
+    name: Deploy Web Version to GitHub Pages
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: build-web
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
+
   publish:
     name: Publish GitHub Release
-    needs: [build-windows, build-linux]
+    needs: [build-windows, build-linux, build-web]
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
-      - name: Download Windows artifact
+      - name: Download Windows artifacts
         uses: actions/download-artifact@v4
         with:
           name: duckling-calc-windows-x86_64
 
-      - name: Download Linux artifact
+      - name: Download Linux artifacts
         uses: actions/download-artifact@v4
         with:
           name: duckling-calc-linux-x86_64
+
+      - name: Download Web artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: duckling-calc-web
+
+      - name: Generate SHA256SUMS.txt
+        run: |
+          sha256sum DucklingCalc-Setup-*-x86_64.exe DucklingCalc.exe install-windows.ps1 duckling-calc duckling-calc-windows-x86_64.zip duckling-calc-linux-x86_64.tar.gz duckling-calc-web-*.zip > SHA256SUMS.txt
 
       - name: Create / Update GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           files: |
+            DucklingCalc-Setup-*-x86_64.exe
+            install-windows.ps1
             DucklingCalc.exe
-            duckling-calc
             duckling-calc-windows-x86_64.zip
+            duckling-calc
             duckling-calc-linux-x86_64.tar.gz
+            duckling-calc-web-*.zip
+            SHA256SUMS.txt
           draft: false
           prerelease: false
           generate_release_notes: false

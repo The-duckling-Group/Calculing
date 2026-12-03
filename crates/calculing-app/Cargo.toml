@@ -7,6 +7,11 @@ license.workspace = true
 repository.workspace = true
 description.workspace = true
 
+[lib]
+name = "calculing_app"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
 [[bin]]
 name = "duckling-calc"
 path = "src/main.rs"
@@ -14,8 +19,28 @@ path = "src/main.rs"
 [dependencies]
 calculing-core = { path = "../calculing-core" }
 calculing-render = { path = "../calculing-render" }
-eframe.workspace = true
 egui.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 image.workspace = true
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+eframe = { version = "0.37.0", default-features = false, features = ["default_fonts", "glow", "persistence", "wayland", "x11", "clipboard"] }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+eframe = { version = "0.37.0", default-features = false, features = ["default_fonts", "glow", "persistence"] }
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4.80"
+js-sys = "0.3.107"
+web-sys = { version = "0.3.107", features = [
+    "Window",
+    "Document",
+    "HtmlCanvasElement",
+    "HtmlAnchorElement",
+    "Blob",
+    "Url",
+    "Location",
+] }
+
+[build-dependencies]
+winresource = "0.1"
