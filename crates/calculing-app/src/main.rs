@@ -27,7 +27,7 @@ fn main() -> eframe::Result {
         println!("Verwendung:");
         println!("  duckling-calc                        Startet Duckling Calc");
         println!("  duckling-calc --mode <MODUS>         Startet direkt in einem Modus:");
-        println!("                                       calc | 2d | 3d | sheets | coords | cas | vectors | matrix | stats");
+        println!("                                       calc | 2d | 3d | terme | gs | sheets | coords | cas | vectors | matrix | stats");
         println!("  duckling-calc --keypad               Startet mit geöffneter Bildschirmtastatur");
         println!("  duckling-calc --fresh                Startet mit leerem Arbeitsbereich");
         println!("  duckling-calc --open <DATEI.json>    Öffnet eine gespeicherte Arbeitsmappe");
@@ -39,6 +39,7 @@ fn main() -> eframe::Result {
     let mut start_keypad = false;
     let mut fresh_session = false;
     let mut matrix_submode = false;
+    let mut gs_submode = false;
     let mut open_json: Option<String> = None;
 
     let mut i = 1;
@@ -49,7 +50,7 @@ fn main() -> eframe::Result {
                 return Ok(());
             }
             "-v" | "--version" => {
-                println!("Duckling Calc 2.0.1");
+                println!("Duckling Calc 2.0.2");
                 return Ok(());
             }
             "--eval" | "-e" => {
@@ -77,6 +78,9 @@ fn main() -> eframe::Result {
                 if let Some(m_str) = args.get(i + 1) {
                     if m_str.eq_ignore_ascii_case("matrix") || m_str.eq_ignore_ascii_case("mat") {
                         matrix_submode = true;
+                    }
+                    if m_str.eq_ignore_ascii_case("gs") || m_str.eq_ignore_ascii_case("lgs") {
+                        gs_submode = true;
                     }
                     initial_mode = SuiteMode::from_cli(m_str);
                     i += 1;
@@ -136,6 +140,10 @@ fn main() -> eframe::Result {
             }
             if matrix_submode {
                 app.vectors.sub_mode = views::vectors::LinearSubMode::Matrices;
+            }
+            if gs_submode {
+                app.algebra_gs.sub_mode =
+                    views::algebra_gs::AlgebraGsSubMode::SystemOfEquations;
             }
             Ok(Box::new(app))
         }),

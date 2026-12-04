@@ -6,6 +6,7 @@ pub enum NavIcon {
     Calculator,
     Graph2D,
     Space3D,
+    AlgebraGs,
     Spreadsheet,
     CoordTable,
     Cas,
@@ -82,6 +83,29 @@ pub fn paint_nav_icon(painter: &Painter, rect: Rect, icon: NavIcon, color: Color
                 (bot, c),
             ] {
                 painter.line_segment([a, b], st);
+            }
+        }
+        NavIcon::AlgebraGs => {
+            // System of Equations brace `{` + two horizontal equation bars
+            let bx = c.x - r * 0.55;
+            let brace = vec![
+                Pos2::new(bx + r * 0.25, c.y - r * 0.85),
+                Pos2::new(bx, c.y - r * 0.65),
+                Pos2::new(bx, c.y - r * 0.15),
+                Pos2::new(bx - r * 0.25, c.y),
+                Pos2::new(bx, c.y + r * 0.15),
+                Pos2::new(bx, c.y + r * 0.65),
+                Pos2::new(bx + r * 0.25, c.y + r * 0.85),
+            ];
+            painter.add(egui::Shape::line(brace, st));
+            for dy in [-0.42_f32, 0.42_f32] {
+                painter.line_segment(
+                    [
+                        Pos2::new(c.x + r * 0.02, c.y + dy * r),
+                        Pos2::new(c.x + r * 0.92, c.y + dy * r),
+                    ],
+                    st,
+                );
             }
         }
         NavIcon::Spreadsheet => {

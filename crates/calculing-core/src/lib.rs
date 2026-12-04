@@ -6,6 +6,7 @@ pub mod linalg;
 pub mod solids3d;
 pub mod spreadsheet;
 pub mod stats;
+pub mod step_solver;
 
 #[cfg(test)]
 mod tests {
@@ -16,6 +17,8 @@ mod tests {
     use super::solids3d::*;
     use super::spreadsheet::*;
     use super::stats::*;
+    use super::step_solver::*;
+    use std::collections::BTreeMap;
 
     #[test]
     fn test_implicit_multiplication_and_piecewise() {
@@ -118,7 +121,6 @@ mod tests {
         grid[3][0].raw = "=SUMME(A1:A3)".into();
         grid[4][0].raw = "=MITTELWERT(A1:A3)".into();
         grid[0][1].raw = "=WENN(A4 > 50; A5 * 2; 0)".into();
-        // Cycle test in C1 <-> C2
         grid[0][2].raw = "=C2 + 1".into();
         grid[1][2].raw = "=C1 + 1".into();
 
@@ -130,5 +132,66 @@ mod tests {
 
         let shifted = shift_formula_references("=A1 + $B$1 * C$2", 3, 1);
         assert_eq!(shifted, "=B4 + $B$1 * D$2");
+    }
+
+    #[test]
+    fn test_step_by_step_term_and_system_solver() {
+        let env = EvalEnv::default();
+        let empty_subs = BTreeMap::new();
+
+        // 1. Term expansion + Binomial formula
+        let t_sol = solve_term_or_equation_steps(
+            "3(2x - 4) - (x + 2)^2",
+            TermTaskKind::SimplifyExpand,
+            &empty_subs,
+            &env,
+        )
+        .unwrap();
+        assert_eq!(t_sol.final_result, "-x^2 + 2x - 16");
+        assert!(t_sol.steps.len() >= 3);
+
+        // 2. Factorization
+        let f_sol =
+            solve_term_or_equation_steps("2x^3 - 8x", TermTaskKind::Factorize, &empty_subs, &env)
+                .unwrap();
+        assert!(f_sol.final_result.contains("2x"));
+        assert!(f_sol.final_result.contains("(x - 2)"));
+        assert!(f_sol.final_result.contains("(x + 2)"));
+
+        // 3. Rational fraction cancellation
+        let r_sol = solve_term_or_equation_steps(
+            "(x^2 - 9)/(x + 3)",
+            TermTaskKind::SimplifyExpand,
+            &empty_subs,
+            &env,
+        )
+        .unwrap();
+        assert_eq!(r_sol.final_result, "x - 3");
+
+        // 4. All 4 GS methods on 2x + 3y = 12, 4x - y = 5 -> x = 27/14, y = 19/7
+        let eqs = vec!["2x + 3y = 12".to_string(), "4x - y = 5".to_string()];
+        for method in SystemMethod::ALL {
+            let gs = solve_equation_system_steps(&eqs, method).unwrap();
+            assert!(gs.final_result.contains("x = 27/14"));
+            assert!(gs.final_result.contains("y = 19/7"));
+            assert!(gs.steps.len() >= 4);
+        }
+
+        // 5. 3x3 Gauss & Cramer
+        let eqs3 = vec![
+            "x + y + z = 6".into(),
+            "2x - y + z = 3".into(),
+            "x + 2y - z = 2".into(),
+        ];
+        let gs3 = solve_equation_system_steps(&eqs3, SystemMethod::Cramer).unwrap();
+        assert!(gs3.final_result.contains("x = 1"));
+        assert!(gs3.final_result.contains("y = 2"));
+        assert!(gs3.final_result.contains("z = 3"));
+
+        // 6. Nonlinear 2x2 system (Parabola & Line)
+        let nl_eqs = vec!["y = x^2 - 3x + 2".into(), "y = x - 1".into()];
+        let nl = solve_equation_system_steps(&nl_eqs, SystemMethod::Substitution).unwrap();
+        assert!(nl.final_result.contains("1"));
+        assert!(nl.final_result.contains("3"));
     }
 }

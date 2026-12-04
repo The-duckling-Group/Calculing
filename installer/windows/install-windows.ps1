@@ -4,10 +4,12 @@
 
 $ErrorActionPreference = "Stop"
 $Repo = "The-duckling-Group/Calculing"
-$SetupUrl = "https://github.com/$Repo/releases/latest/download/DucklingCalc-Setup-2.0.1-x86_64.exe"
+$ReleaseInfo = Invoke-RestMethod -Uri "https://api.github.com/repos/$Repo/releases/latest" -UseBasicParsing
+$SetupAsset = $ReleaseInfo.assets | Where-Object { $_.name -like "DucklingCalc-Setup-*-x86_64.exe" } | Select-Object -First 1
+$SetupUrl = $SetupAsset.browser_download_url
 $TempSetup = Join-Path $env:TEMP "DucklingCalc-Setup-x86_64.exe"
 
-Write-Host "==> Lade Duckling Calc Setup herunter..." -ForegroundColor Cyan
+Write-Host "==> Lade $($SetupAsset.name) herunter..." -ForegroundColor Cyan
 Invoke-WebRequest -Uri $SetupUrl -OutFile $TempSetup -UseBasicParsing
 
 # Entfernt das Browser Mark-of-the-Web (Zone.Identifier), sodass kein SmartScreen-Dialog erscheint

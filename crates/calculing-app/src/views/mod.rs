@@ -1,3 +1,4 @@
+pub mod algebra_gs;
 pub mod calculator;
 pub mod cas_sci;
 pub mod coord_table;

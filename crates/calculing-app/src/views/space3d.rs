@@ -72,11 +72,17 @@ pub struct RevolutionObject3D {
     pub wireframe: bool,
 }
 
+fn default_auto_extent() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Space3DState {
     pub sidebar_tab: Sidebar3DTab,
     pub cam: Camera3D,
     pub extent: f64,
+    #[serde(default = "default_auto_extent")]
+    pub auto_extent: bool,
     pub rows: Vec<ExprRow3D>,
     pub active_row: usize,
     pub solids: Vec<SolidObject3D>,
@@ -94,6 +100,7 @@ impl Default for Space3DState {
             sidebar_tab: Sidebar3DTab::Algebra,
             cam: Camera3D::default(),
             extent: 5.0,
+            auto_extent: true,
             rows: vec![ExprRow3D::new("", 0)],
             active_row: 0,
             solids: Vec::new(),
@@ -298,9 +305,15 @@ impl Space3DState {
                 };
                 self.cam.handle_mouse(&response, scroll_y);
 
+                let eff_extent = if self.auto_extent {
+                    (self.cam.distance * 0.37).clamp(1e-280, 1e+280)
+                } else {
+                    self.extent.abs().max(1e-280)
+                };
+
                 let painter = ui.painter_at(rect);
                 let mut scene = Scene3DBuffer::new(rect, self.cam.clone());
-                scene.add_reference_frame(self.extent, dark_mode);
+                scene.add_reference_frame(eff_extent, dark_mode);
 
                 // 1. Render Algebra 3D Expressions
                 for (i, row) in self.rows.iter().enumerate() {
@@ -313,7 +326,7 @@ impl Space3DState {
                             scene.add_surface_z_fxy(
                                 expr,
                                 &env,
-                                self.extent,
+                                eff_extent,
                                 row.resolution,
                                 row.colormap,
                                 col,
@@ -325,7 +338,7 @@ impl Space3DState {
                             scene.add_implicit_surface_3d(
                                 diff,
                                 &env,
-                                self.extent,
+                                eff_extent,
                                 (row.resolution / 2).clamp(12, 24),
                                 col,
                                 row.opacity,
@@ -394,8 +407,8 @@ impl Space3DState {
 
                 // Clean Top-Right 3D Viewport Controls (auto-sized right-aligned pill)
                 let hud_rect = egui::Rect::from_min_size(
-                    Pos2::new((rect.right() - 520.0).max(rect.left() + 8.0), rect.top() + 10.0),
-                    Vec2::new((rect.width() - 20.0).min(508.0), 34.0),
+                    Pos2::new((rect.right() - 565.0).max(rect.left() + 8.0), rect.top() + 10.0),
+                    Vec2::new((rect.width() - 20.0).min(553.0), 34.0),
                 );
                 ui.scope_builder(egui::UiBuilder::new().max_rect(hud_rect), |ui| {
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -412,6 +425,12 @@ impl Space3DState {
                                 ui.horizontal(|ui| {
                                     if ui.small_button("Standard").clicked() {
                                         self.cam.reset_home();
+                                    }
+                                    if ui.small_button("+").clicked() {
+                                        self.cam.zoom_by(0.8);
+                                    }
+                                    if ui.small_button("−").clicked() {
+                                        self.cam.zoom_by(1.25);
                                     }
                                     if ui.small_button("XY").clicked() {
                                         self.cam.yaw = -std::f64::consts::FRAC_PI_2;
@@ -586,12 +605,16 @@ impl Space3DState {
                     }
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         ui.add_space(6.0);
-                        ui.add(
-                            DragValue::new(&mut self.extent)
-                                .speed(0.2)
-                                .range(2.0..=15.0)
-                                .prefix("Bereich ±"),
-                        );
+                        if !self.auto_extent {
+                            ui.add(
+                                DragValue::new(&mut self.extent)
+                                    .speed(0.2)
+                                    .range(1e-100..=1e100)
+                                    .prefix("±"),
+                            );
+                        }
+                        ui.checkbox(&mut self.auto_extent, "Auto-Zoom")
+                            .on_hover_text("Passt Achsen- und Flächenbereich beim Rein-/Rauszoomen unendlich mit an");
                     });
                 });
 

@@ -191,7 +191,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "calculing-app"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "calculing-core",
  "calculing-render",
@@ -209,14 +209,14 @@ dependencies = [
 
 [[package]]
 name = "calculing-core"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "calculing-render"
-version = "2.0.1"
+version = "2.0.2"
 dependencies = [
  "calculing-core",
  "egui",

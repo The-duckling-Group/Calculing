@@ -146,7 +146,8 @@ impl Camera3D {
         let (eye, right, up, forward) = self.basis();
         let rel = p.sub(eye);
         let z_cam = rel.dot(forward);
-        if !self.orthographic && z_cam <= 0.25 {
+        let near_clip = (self.distance * 1e-3).max(1e-295);
+        if !self.orthographic && z_cam <= near_clip {
             return None;
         }
         let x_cam = rel.dot(right);
@@ -154,15 +155,22 @@ impl Camera3D {
 
         let min_dim = rect.width().min(rect.height()) as f64;
         let scale = if self.orthographic {
-            min_dim / (self.distance * 0.95).max(0.1)
+            min_dim / (self.distance * 0.95).max(1e-295)
         } else {
             (min_dim * 1.06) / z_cam
         };
 
         let center = rect.center();
-        let sx = center.x + (x_cam * scale) as f32;
-        let sy = center.y - (y_cam * scale) as f32;
-        Some((Pos2::new(sx, sy), z_cam))
+        let dx = (x_cam * scale).clamp(-200_000.0, 200_000.0) as f32;
+        let dy = (y_cam * scale).clamp(-200_000.0, 200_000.0) as f32;
+        Some((Pos2::new(center.x + dx, center.y - dy), z_cam))
+    }
+
+    pub fn zoom_by(&mut self, factor: f64) {
+        let next = self.distance * factor;
+        if next.is_finite() {
+            self.distance = next.clamp(1e-280, 1e+280);
+        }
     }
 
     pub fn handle_mouse(&mut self, response: &egui::Response, scroll_y: f32) {
@@ -184,8 +192,8 @@ impl Camera3D {
         }
 
         if scroll_y.abs() > 0.1 {
-            let factor = (-scroll_y as f64 * 0.0018).exp();
-            self.distance = (self.distance * factor).clamp(1.5, 160.0);
+            let factor = (-scroll_y as f64 * 0.0022).exp();
+            self.zoom_by(factor);
         }
     }
 }
@@ -239,8 +247,12 @@ impl Scene3DBuffer {
         }
     }
 
-    /// GeoGebra-authentic 3D Coordinate Frame: subtle translucent XY plane, grid lines, colored X/Y/Z axes, and numeric scale ticks!
+    /// Scale-invariant GeoGebra 3D Coordinate Frame supporting unbounded infinite zoom in & out.
     pub fn add_reference_frame(&mut self, extent: f64, dark_mode: bool) {
+        let extent = extent.abs().max(1e-290);
+        let grid_step = crate::camera2d::nice_step((extent / 5.0).max(1e-295));
+        let tick_step = crate::camera2d::nice_step((extent / 3.0).max(1e-295));
+
         let grid_col = if dark_mode {
             Color32::from_rgba_unmultiplied(255, 255, 255, 20)
         } else {
@@ -270,9 +282,9 @@ impl Scene3DBuffer {
                 }
             }
 
-            let n = extent.round().clamp(3.0, 12.0) as i32;
-            for i in -n..=n {
-                let v = i as f64;
+            let n_grid = ((extent / grid_step).floor() as i32).clamp(1, 24);
+            for i in -n_grid..=n_grid {
+                let v = (i as f64) * grid_step;
                 self.add_segment(
                     Vec3::new(v, -extent, 0.0),
                     Vec3::new(v, extent, 0.0),
@@ -370,20 +382,18 @@ impl Scene3DBuffer {
                 Some("z".into()),
             );
 
-            // Numeric tick marks along X, Y, Z axes (every 2 units)
-            let max_t = (extent.floor() as i32).max(2);
-            let tick_step = if max_t >= 6 { 2 } else { 1 };
-            let mut k = -max_t;
-            while k <= max_t {
-                if k != 0 && k % tick_step == 0 {
-                    let kf = k as f64;
-                    self.add_point(Vec3::new(kf, 0.0, -0.12), 0.0, tick_lbl_col, Some(format!("{}", k)));
-                    self.add_point(Vec3::new(0.0, kf, -0.12), 0.0, tick_lbl_col, Some(format!("{}", k)));
+            let n_ticks = ((extent / tick_step).floor() as i32).clamp(1, 16);
+            let off = extent * 0.024;
+            for k in -n_ticks..=n_ticks {
+                if k != 0 {
+                    let kf = (k as f64) * tick_step;
+                    let lbl = crate::camera2d::format_tick_adaptive(kf, tick_step);
+                    self.add_point(Vec3::new(kf, 0.0, -off), 0.0, tick_lbl_col, Some(lbl.clone()));
+                    self.add_point(Vec3::new(0.0, kf, -off), 0.0, tick_lbl_col, Some(lbl.clone()));
                     if kf.abs() <= len * 0.78 {
-                        self.add_point(Vec3::new(0.12, 0.0, kf), 0.0, tick_lbl_col, Some(format!("{}", k)));
+                        self.add_point(Vec3::new(off, 0.0, kf), 0.0, tick_lbl_col, Some(lbl));
                     }
                 }
-                k += 1;
             }
         }
     }
@@ -409,7 +419,7 @@ impl Scene3DBuffer {
             pts: ordered_pts,
             fill: Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), alpha),
             stroke: Stroke::NONE,
-            depth: (d0 + d1 + d2) / 3.0 + 0.05,
+            depth: (d0 + d1 + d2) / 3.0 + self.cam.distance * 1e-4,
         });
     }
 
@@ -433,7 +443,7 @@ impl Scene3DBuffer {
                 radius,
                 color,
                 label,
-                depth: depth - 0.02,
+                depth: depth - self.cam.distance * 1e-4,
             });
         }
     }
@@ -448,12 +458,13 @@ impl Scene3DBuffer {
     ) {
         let dir = tip.sub(origin);
         let len = dir.norm();
-        if len < 1e-6 {
+        let ref_scale = (self.cam.distance / 13.5).max(1e-290);
+        if len <= 1e-12 * ref_scale {
             self.add_point(origin, 4.0, color, label);
             return;
         }
         let u = dir.scale(1.0 / len);
-        let head_len = (len * 0.16).clamp(0.16, 0.46);
+        let head_len = (len * 0.16).clamp(0.16 * ref_scale, 0.46 * ref_scale);
         let head_rad = head_len * 0.35;
         let shaft_end = tip.sub(u.scale(head_len * 0.85));
 
@@ -477,7 +488,7 @@ impl Scene3DBuffer {
         }
 
         if let Some(lbl) = label {
-            let lbl_pos = tip.add(u.scale(0.22));
+            let lbl_pos = tip.add(u.scale(0.22 * ref_scale));
             self.add_point(lbl_pos, 0.0, color, Some(lbl));
         }
     }

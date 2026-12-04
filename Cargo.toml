@@ -7,12 +7,12 @@ members = [
 resolver = "2"
 
 [workspace.package]
-version = "2.0.1"
+version = "2.0.2"
 edition = "2021"
 authors = ["The Duckling Group"]
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/The-duckling-Group/Calculing"
-description = "Duckling Calc — Full-Featured Normal, Scientific, 2D/3D Graphing, Excel Spreadsheet, Coordinate Table, Vectors & CAS Calculator Suite for DucklingOS (Linux), Windows, and Web"
+description = "Duckling Calc — Full-Featured Normal, Scientific, 2D/3D Infinite-Zoom Graphing, Step-by-Step Term & System Solver, Excel Spreadsheet, Coordinate Table, Vectors & CAS Suite for DucklingOS (Linux), Windows, and Web"
 
 [workspace.dependencies]
 serde = { version = "1.0", features = ["derive"] }

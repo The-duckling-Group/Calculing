@@ -343,7 +343,7 @@ impl VectorLabState {
 
                 let painter = ui.painter_at(rect);
                 let mut scene = Scene3DBuffer::new(rect, self.cam.clone());
-                scene.add_reference_frame(5.0, dark_mode);
+                scene.add_reference_frame((self.cam.distance * 0.37).clamp(1e-280, 1e+280), dark_mode);
 
                 if self.show_parallelogram && cross_uv.norm() > 1e-6 {
                     scene.add_shaded_triangle(

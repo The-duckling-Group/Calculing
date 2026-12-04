@@ -265,7 +265,7 @@ impl Graph2DState {
         }
 
         // Estimate world x bounds for GeoGebra analytical commands (`Nullstelle`, `Extremum`, `Wendepunkt`)
-        let approx_half_w = 600.0 / self.cam.scale_x.max(1e-3);
+        let approx_half_w = 600.0 / self.cam.scale_x.max(1e-300);
         let x_bounds = (self.cam.center_x - approx_half_w, self.cam.center_x + approx_half_w);
 
         let mut classified: Vec<ClassifiedPlot2D> = Vec::with_capacity(self.rows.len());
@@ -1638,8 +1638,12 @@ impl Graph2DState {
             }
         }
 
-        // 3. Subtle coordinate readout in bottom-left
-        let coord_str = format!("x = {:+.4}   y = {:+.4}", wx, wy);
+        // 3. Subtle coordinate readout in bottom-left (adapts across infinite zoom levels)
+        let coord_str = format!(
+            "x = {}   y = {}",
+            calculing_render::camera2d::format_coord_adaptive(wx, 1.0 / self.cam.scale_x),
+            calculing_render::camera2d::format_coord_adaptive(wy, 1.0 / self.cam.scale_y),
+        );
         let galley = painter.layout_no_wrap(coord_str, FontId::monospace(11.0), text_muted(dark_mode));
         let badge = egui::Rect::from_min_size(
             Pos2::new(rect.left() + 10.0, rect.bottom() - 28.0),

@@ -30,7 +30,7 @@ mod web {
             &self,
             canvas: web_sys::HtmlCanvasElement,
         ) -> Result<(), wasm_bindgen::JsValue> {
-            let (initial_mode, fresh, start_keypad, matrix_sub) = parse_url_query();
+            let (initial_mode, fresh, start_keypad, matrix_sub, gs_sub) = parse_url_query();
             let web_options = eframe::WebOptions::default();
             self.runner
                 .start(
@@ -43,6 +43,10 @@ mod web {
                         }
                         if matrix_sub {
                             app.vectors.sub_mode = views::vectors::LinearSubMode::Matrices;
+                        }
+                        if gs_sub {
+                            app.algebra_gs.sub_mode =
+                                views::algebra_gs::AlgebraGsSubMode::SystemOfEquations;
                         }
                         Ok(Box::new(app))
                     }),
@@ -67,11 +71,12 @@ mod web {
         }
     }
 
-    fn parse_url_query() -> (Option<SuiteMode>, bool, bool, bool) {
+    fn parse_url_query() -> (Option<SuiteMode>, bool, bool, bool, bool) {
         let mut mode = None;
         let mut fresh = false;
         let mut keypad = false;
         let mut matrix_sub = false;
+        let mut gs_sub = false;
 
         if let Some(win) = web_sys::window() {
             if let Ok(search) = win.location().search() {
@@ -86,6 +91,9 @@ mod web {
                             if v.eq_ignore_ascii_case("matrix") || v.eq_ignore_ascii_case("mat") {
                                 matrix_sub = true;
                             }
+                            if v.eq_ignore_ascii_case("gs") || v.eq_ignore_ascii_case("lgs") {
+                                gs_sub = true;
+                            }
                             mode = SuiteMode::from_cli(v);
                         }
                         "fresh" => fresh = v != "0",
@@ -95,7 +103,7 @@ mod web {
                 }
             }
         }
-        (mode, fresh, keypad, matrix_sub)
+        (mode, fresh, keypad, matrix_sub, gs_sub)
     }
 }
 

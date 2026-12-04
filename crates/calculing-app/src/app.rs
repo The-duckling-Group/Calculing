@@ -5,6 +5,7 @@ use crate::theme::{
     text_primary,
 };
 use crate::views::{
+    algebra_gs::AlgebraGsState,
     calculator::NormalCalculatorState,
     cas_sci::CasSciState,
     coord_table::{CoordTableAction, CoordTableState},
@@ -28,6 +29,7 @@ pub enum SuiteMode {
     Calculator,
     Graph2D,
     Space3D,
+    AlgebraGs,
     Spreadsheet,
     CoordTable,
     Cas,
@@ -36,10 +38,11 @@ pub enum SuiteMode {
 }
 
 impl SuiteMode {
-    pub const ALL: [SuiteMode; 8] = [
+    pub const ALL: [SuiteMode; 9] = [
         Self::Calculator,
         Self::Graph2D,
         Self::Space3D,
+        Self::AlgebraGs,
         Self::Spreadsheet,
         Self::CoordTable,
         Self::Cas,
@@ -52,6 +55,7 @@ impl SuiteMode {
             Self::Calculator => "Rechner",
             Self::Graph2D => "Grafik 2D",
             Self::Space3D => "3D-Rechner",
+            Self::AlgebraGs => "Terme & GS",
             Self::Spreadsheet => "Tabellen",
             Self::CoordTable => "Koordinaten",
             Self::Cas => "CAS",
@@ -65,6 +69,7 @@ impl SuiteMode {
             Self::Calculator => NavIcon::Calculator,
             Self::Graph2D => NavIcon::Graph2D,
             Self::Space3D => NavIcon::Space3D,
+            Self::AlgebraGs => NavIcon::AlgebraGs,
             Self::Spreadsheet => NavIcon::Spreadsheet,
             Self::CoordTable => NavIcon::CoordTable,
             Self::Cas => NavIcon::Cas,
@@ -78,6 +83,7 @@ impl SuiteMode {
             "calc" | "rechner" | "normal" | "sci" => Some(Self::Calculator),
             "2d" | "graph" | "grafik" | "geo" => Some(Self::Graph2D),
             "3d" | "solids" | "koerper" => Some(Self::Space3D),
+            "terme" | "term" | "gs" | "lgs" | "algebra" | "steps" => Some(Self::AlgebraGs),
             "sheet" | "sheets" | "excel" | "tabelle" | "tabellen" => Some(Self::Spreadsheet),
             "coord" | "coords" | "koordinaten" | "wertetabelle" => Some(Self::CoordTable),
             "cas" => Some(Self::Cas),
@@ -97,6 +103,8 @@ pub struct DucklingCalcApp {
     pub calculator: NormalCalculatorState,
     pub graph2d: Graph2DState,
     pub space3d: Space3DState,
+    #[serde(default)]
+    pub algebra_gs: AlgebraGsState,
     #[serde(default)]
     pub spreadsheet: SpreadsheetState,
     #[serde(default)]
@@ -129,6 +137,7 @@ impl Default for DucklingCalcApp {
             calculator: NormalCalculatorState::default(),
             graph2d: Graph2DState::default(),
             space3d: Space3DState::default(),
+            algebra_gs: AlgebraGsState::default(),
             spreadsheet: SpreadsheetState::default(),
             coord_table: CoordTableState::default(),
             cas: CasSciState::default(),
@@ -267,14 +276,16 @@ impl DucklingCalcApp {
                 } else if i.key_pressed(Key::Num3) {
                     self.mode = SuiteMode::Space3D;
                 } else if i.key_pressed(Key::Num4) {
-                    self.mode = SuiteMode::Spreadsheet;
+                    self.mode = SuiteMode::AlgebraGs;
                 } else if i.key_pressed(Key::Num5) {
-                    self.mode = SuiteMode::CoordTable;
+                    self.mode = SuiteMode::Spreadsheet;
                 } else if i.key_pressed(Key::Num6) {
-                    self.mode = SuiteMode::Cas;
+                    self.mode = SuiteMode::CoordTable;
                 } else if i.key_pressed(Key::Num7) {
-                    self.mode = SuiteMode::VectorsMatrix;
+                    self.mode = SuiteMode::Cas;
                 } else if i.key_pressed(Key::Num8) {
+                    self.mode = SuiteMode::VectorsMatrix;
+                } else if i.key_pressed(Key::Num9) {
                     self.mode = SuiteMode::StatsTools;
                 } else if i.key_pressed(Key::K) {
                     self.show_keypad = !self.show_keypad;
@@ -486,6 +497,7 @@ impl eframe::App for DucklingCalcApp {
             match self.mode {
                 SuiteMode::Graph2D => self.graph2d.apply_keypad(&kp_action),
                 SuiteMode::Space3D => self.space3d.apply_keypad(&kp_action),
+                SuiteMode::AlgebraGs => self.algebra_gs.apply_keypad(&kp_action, &self.env),
                 SuiteMode::Spreadsheet => self.spreadsheet.apply_keypad(&kp_action),
                 SuiteMode::CoordTable => self.coord_table.apply_keypad(&kp_action),
                 SuiteMode::Cas => self.cas.apply_keypad(&kp_action, &mut self.env),
@@ -506,6 +518,14 @@ impl eframe::App for DucklingCalcApp {
             }
             SuiteMode::Space3D => {
                 self.space3d.ui(ui, &self.env, self.dark_mode, dt);
+            }
+            SuiteMode::AlgebraGs => {
+                if let Some(exprs) = self.algebra_gs.ui(ui, &self.env, self.dark_mode) {
+                    for ex in exprs {
+                        self.graph2d.push_expression(ex);
+                    }
+                    self.mode = SuiteMode::Graph2D;
+                }
             }
             SuiteMode::Spreadsheet => match self.spreadsheet.ui(ui, &self.env, self.dark_mode) {
                 SpreadsheetAction::None => {}

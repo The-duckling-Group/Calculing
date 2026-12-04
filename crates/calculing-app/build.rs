@@ -19,8 +19,10 @@ fn main() {
         res.set("LegalCopyright", "Copyright (C) 2026 The Duckling Group");
         res.set("OriginalFilename", "DucklingCalc.exe");
         res.set("InternalName", "duckling-calc");
-        res.set("FileVersion", "2.0.1.0");
-        res.set("ProductVersion", "2.0.1.0");
+        let ver = std::env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "2.0.2".into());
+        let ver4 = format!("{}.0", ver);
+        res.set("FileVersion", &ver4);
+        res.set("ProductVersion", &ver4);
         if let Err(e) = res.compile() {
             println!("cargo:warning=Windows resource embedding skipped: {}", e);
         }
